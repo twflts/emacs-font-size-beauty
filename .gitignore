@@ -1,0 +1,23 @@
+# Emacs byte-compiled, native-compiled, and package files
+*.elc
+*.eln
+*-autoloads.el
+*-pkg.el
+
+# Emacs backup, autosave, and lock files
+*~
+\#*#
+.#*
+
+# Local development files and notes
+/internal-doc/
+/.gemini/
+/tmp/
+/project.altodo
+/project_done.altodo
+
+# OS metadata files
+.DS_Store
+._*
+Thumbs.db
+Desktop.ini

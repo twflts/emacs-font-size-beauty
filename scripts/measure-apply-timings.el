@@ -1,0 +1,415 @@
+;;; measure-apply-timings.el --- Isolated probe for font-size-beauty apply timings -*- lexical-binding: t; -*-
+
+;; Copyright (C) 2026  twofaults
+
+;; Author: twofaults <twofaults@users.noreply.github.com>
+;; URL: https://github.com/twofaults/font-size-beauty
+;; Package-Requires: ((emacs "29.1"))
+;; Keywords: faces, convenience
+
+;; This file is not part of GNU Emacs.
+
+;; This program is free software: you can redistribute it and/or modify
+;; it under the terms of the GNU General Public License as published by
+;; the Free Software Foundation, either version 3 of the License, or
+;; (at your option) any later version.
+
+;; This program is distributed in the hope that it will be useful,
+;; but WITHOUT ANY WARRANTY; without even the implied warranty of
+;; MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+;; GNU General Public License for more details.
+
+;; You should have received a copy of the GNU General Public License
+;; along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+;;; Commentary:
+
+;; Used by scripts/measure-windows.ps1 to measure `font-size-beauty-apply'
+;; startup timings in a real GUI Emacs process without modifying the user's
+;; live `~/.emacs.d/'.  Waits by polling `font-size-beauty-startup-applied-p'
+;; and idle timer state, writes structured JSON (and optionally the
+;; `*font-size-beauty-diag*' buffer), and exits with `kill-emacs-hook' nil.
+
+;;; Code:
+
+(require 'json)
+
+(defvar recentf-save-file)
+(defvar savehist-file)
+(defvar save-place-file)
+(defvar bookmark-default-file)
+(defvar tramp-persistency-file-name)
+(defvar package-user-dir)
+(defvar package-quickstart-file)
+(defvar package-gnupghome-dir)
+(defvar native-comp-eln-load-path)
+(defvar custom-theme-directory)
+(defvar user-lisp-directory)
+(defvar font-size-beauty-mode)
+(defvar font-size-beauty-cache-file)
+(defvar font-size-beauty-startup-delay)
+(defvar font-size-beauty--timer)
+(defvar font-size-beauty--applying)
+(defvar font-size-beauty--reapply-pending)
+
+(declare-function desktop-owner "desktop")
+(declare-function desktop-release-lock "desktop")
+(declare-function startup-redirect-eln-cache "startup")
+(declare-function font-size-beauty-timings "font-size-beauty")
+(declare-function font-size-beauty-startup-timeline "font-size-beauty")
+(declare-function font-size-beauty-startup-applied-p "font-size-beauty")
+(declare-function font-size-beauty-diag "font-size-beauty-diag")
+
+(defvar fsb-measure--watch-timer nil
+  "Repeating timer polling startup apply completion.")
+
+(defvar fsb-measure--watch-start nil
+  "Epoch time when startup apply watch began.")
+
+(defvar fsb-measure--settled-ticks 0
+  "Consecutive ticks where startup apply finished and no timer is pending.")
+
+(defvar fsb-measure--done nil
+  "Non-nil once measurement output has been written.")
+
+(defun fsb-measure--round-ms (val)
+  "Return VAL rounded to 0.01, or nil if VAL is not a number."
+  (when (numberp val)
+    (/ (round (* (float val) 100.0)) 100.0)))
+
+(defun fsb-measure--exit-cleanly (code)
+  "Exit Emacs with CODE without running `kill-emacs-hook'."
+  (when (timerp fsb-measure--watch-timer)
+    (cancel-timer fsb-measure--watch-timer)
+    (setq fsb-measure--watch-timer nil))
+  (when (and (fboundp 'desktop-owner) (fboundp 'desktop-release-lock)
+             (eql (ignore-errors (desktop-owner)) (emacs-pid)))
+    (ignore-errors (desktop-release-lock)))
+  (let ((kill-emacs-hook nil))
+    (kill-emacs code)))
+
+(defun fsb-measure--apply-isolation ()
+  "Redirect common Emacs state files under `FSB_MEASURE_STATE_DIR'."
+  (let ((state-dir (getenv "FSB_MEASURE_STATE_DIR")))
+    (when (and (stringp state-dir) (not (string-empty-p state-dir)))
+      (let ((dir (file-name-as-directory (expand-file-name state-dir))))
+        (make-directory dir t)
+        (when (fboundp 'startup-redirect-eln-cache)
+          (ignore-errors
+            (startup-redirect-eln-cache (expand-file-name "eln-cache/" dir))))
+        (setq auto-save-list-file-prefix
+              (expand-file-name "auto-save-list/.saves-" dir))
+        (with-eval-after-load 'recentf
+          (setq recentf-save-file (expand-file-name "recentf" dir)))
+        (with-eval-after-load 'savehist
+          (setq savehist-file (expand-file-name "history" dir)))
+        (with-eval-after-load 'saveplace
+          (setq save-place-file (expand-file-name "places" dir)))
+        (with-eval-after-load 'bookmark
+          (setq bookmark-default-file (expand-file-name "bookmarks" dir)))
+        (let ((cache-path (expand-file-name "font-size-beauty-cache.eld" dir)))
+          (when (and (equal (getenv "FSB_MEASURE_COLD_CACHE") "1")
+                     (file-exists-p cache-path))
+            (ignore-errors (delete-file cache-path)))
+          (with-eval-after-load 'font-size-beauty
+            (setq font-size-beauty-cache-file cache-path)))
+        (with-eval-after-load 'tramp-cache
+          (setq tramp-persistency-file-name (expand-file-name "tramp" dir))))))
+  (with-eval-after-load 'server
+    (advice-add 'server-start :override #'ignore)))
+
+(defun fsb-measure--search-real-eln-cache ()
+  "Keep the user's real `eln-cache' readable after the isolated cache dir."
+  (when (and (boundp 'native-comp-eln-load-path)
+             (consp native-comp-eln-load-path))
+    (let ((real (expand-file-name "eln-cache/" user-emacs-directory)))
+      (unless (member real native-comp-eln-load-path)
+        (setq native-comp-eln-load-path
+              (cons (car native-comp-eln-load-path)
+                    (cons real (cdr native-comp-eln-load-path))))))))
+
+(defun fsb-measure--prepend-package-dir ()
+  "Ensure `FSB_MEASURE_PACKAGE_DIR' is first on `load-path'."
+  (let ((pkg-dir (getenv "FSB_MEASURE_PACKAGE_DIR")))
+    (when (and (stringp pkg-dir) (not (string-empty-p pkg-dir)))
+      (setq load-prefer-newer t)
+      (setq load-path (cons pkg-dir (delete pkg-dir load-path))))))
+
+(defun fsb-measure--steps-alist (plist)
+  "Convert step timing PLIST to an alist suitable for `json-encode'."
+  (let (pairs)
+    (while plist
+      (let ((k (car plist))
+            (v (cadr plist)))
+        (when (keywordp k)
+          (push (cons (substring (symbol-name k) 1)
+                      (fsb-measure--round-ms v))
+                pairs)))
+      (setq plist (cddr plist)))
+    (nreverse pairs)))
+
+(defun fsb-measure--timing-alist (entry)
+  "Convert one timing ENTRY plist to an alist for `json-encode'."
+  `((started_at . ,(plist-get entry :started-at))
+    (total_ms . ,(fsb-measure--round-ms (plist-get entry :total-ms)))
+    (reason . ,(let ((r (plist-get entry :reason)))
+                 (if r (symbol-name r) nil)))
+    (error . ,(plist-get entry :error))
+    (steps . ,(fsb-measure--steps-alist (plist-get entry :steps)))))
+
+(defun fsb-measure--monitors-vector ()
+  "Return a vector of monitor summary alists for JSON encoding."
+  (vconcat
+   (mapcar (lambda (attrs)
+             (let ((geom (cdr (assq 'geometry attrs)))
+                   (mm (cdr (assq 'mm-size attrs))))
+               `((name . ,(cdr (assq 'name attrs)))
+                 (geometry . ,(and (listp geom) (vconcat geom)))
+                 (mm_size . ,(cond
+                              ((and (consp mm) (consp (cdr mm)))
+                               (vector (car mm) (cadr mm)))
+                              ((consp mm)
+                               (vector (car mm) (cdr mm)))
+                              (t nil))))))
+           (ignore-errors (display-monitor-attributes-list)))))
+
+(defun fsb-measure--build-payload (&optional status-error)
+  "Build JSON-encodable alist for the current run.
+STATUS-ERROR, when non-nil, records a harness-level failure message."
+  (let* ((timeline (and (fboundp 'font-size-beauty-startup-timeline)
+                        (font-size-beauty-startup-timeline)))
+         (timings (and (fboundp 'font-size-beauty-timings)
+                       (font-size-beauty-timings)))
+         (enabled (plist-get timeline :enabled-at))
+         (scheduled (plist-get timeline :scheduled-at))
+         (first-start (plist-get timeline :first-start-at))
+         (first-end (plist-get timeline :first-end-at))
+         (monitors (fsb-measure--monitors-vector))
+         (actual-lib (or (and (fboundp 'font-size-beauty-apply)
+                              (symbol-file 'font-size-beauty-apply 'defun))
+                         (locate-library "font-size-beauty")))
+         (cache-file (and (boundp 'font-size-beauty-cache-file)
+                          font-size-beauty-cache-file)))
+    `((ok . ,(if status-error :json-false t))
+      (error . ,status-error)
+      (emacs_version . ,emacs-version)
+      (system_type . ,(symbol-name system-type))
+      (window_system . ,(if window-system (symbol-name window-system) nil))
+      (loaded_library . ,actual-lib)
+      (startup_delay . ,(and (boundp 'font-size-beauty-startup-delay)
+                             font-size-beauty-startup-delay))
+      (cache_file . ,cache-file)
+      (cache_file_exists . ,(if (and (stringp cache-file)
+                                     (file-exists-p cache-file))
+                                t :json-false))
+      (mode_enabled . ,(if (bound-and-true-p font-size-beauty-mode)
+                           t :json-false))
+      (startup_applied . ,(if (and (fboundp 'font-size-beauty-startup-applied-p)
+                                   (font-size-beauty-startup-applied-p))
+                              t :json-false))
+      (monitor_count . ,(length monitors))
+      (monitors . ,monitors)
+      (timeline
+       . ((enabled_at . ,enabled)
+          (scheduled_at . ,scheduled)
+          (first_start_at . ,first-start)
+          (first_end_at . ,first-end)
+          (startup_runs . ,(or (plist-get timeline :startup-runs) 0))
+          (enable_to_schedule_ms
+           . ,(and enabled scheduled
+                   (fsb-measure--round-ms (* 1000.0 (- scheduled enabled)))))
+          (schedule_to_first_start_ms
+           . ,(and scheduled first-start
+                   (fsb-measure--round-ms (* 1000.0 (- first-start scheduled)))))
+          (first_apply_ms
+           . ,(and first-start first-end
+                   (fsb-measure--round-ms (* 1000.0 (- first-end first-start)))))))
+      (timings . ,(vconcat (mapcar #'fsb-measure--timing-alist
+                                   (reverse timings)))))))
+
+(defun fsb-measure--write-json (file payload)
+  "Write PAYLOAD as pretty UTF-8 JSON to FILE."
+  (when (and (stringp file) (not (string-empty-p file)))
+    (let ((dir (file-name-directory file))
+          (json-encoding-pretty-print t)
+          (coding-system-for-write 'utf-8-unix))
+      (when dir (make-directory dir t))
+      (with-temp-file file
+        (insert (json-encode payload) "\n")))))
+
+(defun fsb-measure--capture-diag (diag-file)
+  "Run `font-size-beauty-diag' and save its output to DIAG-FILE."
+  (when (and (stringp diag-file) (not (string-empty-p diag-file))
+             (display-graphic-p))
+    (fsb-measure--prepend-package-dir)
+    (require 'font-size-beauty-diag)
+    (font-size-beauty-diag)
+    (when (get-buffer "*font-size-beauty-diag*")
+      (let ((dir (file-name-directory diag-file))
+            (coding-system-for-write 'utf-8-unix))
+        (when dir (make-directory dir t))
+        (with-current-buffer "*font-size-beauty-diag*"
+          (write-region (point-min) (point-max) diag-file nil 'silent))))))
+
+(defun fsb-measure--settled-p ()
+  "Return non-nil when startup apply completed and no follow-up is pending."
+  (and (fboundp 'font-size-beauty-startup-applied-p)
+       (font-size-beauty-startup-applied-p)
+       (not (bound-and-true-p font-size-beauty--applying))
+       (not (bound-and-true-p font-size-beauty--reapply-pending))
+       (not (timerp (and (boundp 'font-size-beauty--timer)
+                         font-size-beauty--timer)))))
+
+(defun fsb-measure--poll ()
+  "Timer callback that waits for startup apply completion, then exits."
+  (unless fsb-measure--done
+    (let* ((timeout-str (getenv "FSB_MEASURE_WAIT_TIMEOUT"))
+           (timeout (if (and (stringp timeout-str)
+                             (string-match-p "\\`[0-9]+\\(?:\\.[0-9]+\\)?\\'"
+                                             timeout-str))
+                        (string-to-number timeout-str)
+                      20.0))
+           (elapsed (- (float-time) (or fsb-measure--watch-start (float-time))))
+           (json-file (getenv "FSB_MEASURE_JSON_OUT"))
+           (diag-file (getenv "FSB_MEASURE_DIAG_OUT")))
+      (cond
+       ((fsb-measure--settled-p)
+        (setq fsb-measure--settled-ticks (1+ fsb-measure--settled-ticks))
+        ;; Require two consecutive settled checks so any timer armed right
+        ;; after the first apply is also captured.
+        (when (>= fsb-measure--settled-ticks 2)
+          (setq fsb-measure--done t)
+          (condition-case err
+              (progn
+                (fsb-measure--write-json json-file (fsb-measure--build-payload))
+                (fsb-measure--capture-diag diag-file)
+                (fsb-measure--exit-cleanly 0))
+            (error
+             (fsb-measure--write-json
+              json-file
+              (fsb-measure--build-payload (error-message-string err)))
+             (fsb-measure--exit-cleanly 2)))))
+       ((>= elapsed timeout)
+        (setq fsb-measure--done t)
+        (let ((msg (cond
+                    ((not (featurep 'font-size-beauty))
+                     "font-size-beauty was not loaded by init.el")
+                    ((not (bound-and-true-p font-size-beauty-mode))
+                     "font-size-beauty-mode is not enabled")
+                    ((not (fboundp 'font-size-beauty-startup-applied-p))
+                     "loaded font-size-beauty lacks timing API (stale copy?)")
+                    (t
+                     (format "timed out after %.1fs waiting for startup apply"
+                             timeout)))))
+          (fsb-measure--write-json json-file (fsb-measure--build-payload msg))
+          (princ (format "FSB_MEASURE_ERROR: %s\n" msg)
+                 #'external-debugging-output)
+          (fsb-measure--exit-cleanly 2)))
+       (t
+        (setq fsb-measure--settled-ticks 0))))))
+
+(defun fsb-measure--start-watch ()
+  "Start polling `font-size-beauty-startup-applied-p' after `window-setup-hook'."
+  (setq fsb-measure--watch-start (float-time)
+        fsb-measure--settled-ticks 0
+        fsb-measure--done nil)
+  (setq fsb-measure--watch-timer
+        (run-with-timer 0.05 0.05 #'fsb-measure--poll)))
+
+(defun fsb-measure--redirect-package-file (file pkg-dir)
+  "If FILE names `font-size-beauty' or `font-size-beauty-diag', point to PKG-DIR.
+Handles both bare library names and explicit paths such as
+`~/.emacs.d/mylisps/font-size-beauty.el'."
+  (if (not (stringp file))
+      file
+    (let* ((base (file-name-nondirectory file))
+           (stem (cond
+                  ((string-match
+                    "\\`\\(font-size-beauty\\(?:-diag\\)?\\)\\(?:\\.elc?\\)?\\'"
+                    base)
+                   (match-string 1 base))
+                  (t nil)))
+           (candidate (and stem
+                           (expand-file-name (concat stem ".el") pkg-dir))))
+      (if (and candidate (file-readable-p candidate))
+          candidate
+        file))))
+
+(defun fsb-measure--install-package-precedence ()
+  "Keep `FSB_MEASURE_PACKAGE_DIR' first when loading `font-size-beauty'.
+Stays active across deferred hooks, autoloads, `elpreload' (depth -50),
+and explicit `load' calls such as
+`(mapc \\='load (file-expand-wildcards \"~/.emacs.d/mylisps/*.el\"))'."
+  (let ((pkg-dir (getenv "FSB_MEASURE_PACKAGE_DIR")))
+    (when (and (stringp pkg-dir) (not (string-empty-p pkg-dir)))
+      (advice-add 'require :before
+                  (lambda (feature &rest _)
+                    (when (memq feature '(font-size-beauty
+                                          font-size-beauty-diag))
+                      (fsb-measure--prepend-package-dir)))
+                  '((name . fsb-measure-prefer-pkg-require)
+                    (depth . -90)))
+      (advice-add 'load :around
+                  (lambda (orig-fn file &rest args)
+                    (let ((target (fsb-measure--redirect-package-file
+                                   file pkg-dir)))
+                      (unless (equal target file)
+                        (fsb-measure--prepend-package-dir))
+                      (apply orig-fn target args)))
+                  '((name . fsb-measure-prefer-pkg-load)
+                    (depth . -90))))))
+
+(defun fsb-measure-begin-early (real-user-emacs-dir)
+  "Initialize isolated measurement from overlay `early-init.el'.
+Restores `user-emacs-directory' to REAL-USER-EMACS-DIR, ensures the
+tested `font-size-beauty' directory leads `load-path', and loads the
+user's original `early-init.el'."
+  (fsb-measure--apply-isolation)
+  (fsb-measure--prepend-package-dir)
+  (fsb-measure--install-package-precedence)
+  (setq user-emacs-directory (file-name-as-directory
+                              (expand-file-name real-user-emacs-dir))
+        abbrev-file-name (expand-file-name "abbrev_defs" user-emacs-directory)
+        custom-theme-directory user-emacs-directory)
+  (fsb-measure--search-real-eln-cache)
+  (when (boundp 'user-lisp-directory)
+    (setq user-lisp-directory (file-name-as-directory
+                               (expand-file-name "user-lisp"
+                                                 user-emacs-directory))))
+  (with-eval-after-load 'package
+    (setq package-user-dir (expand-file-name "elpa" user-emacs-directory)
+          package-gnupghome-dir
+          (expand-file-name "elpa/gnupg" user-emacs-directory)
+          package-quickstart-file
+          (expand-file-name "package-quickstart.el" user-emacs-directory)))
+  (setq package-user-dir (expand-file-name "elpa" user-emacs-directory)
+        package-gnupghome-dir
+        (expand-file-name "elpa/gnupg" user-emacs-directory)
+        package-quickstart-file
+        (expand-file-name "package-quickstart.el" user-emacs-directory))
+  (add-hook 'window-setup-hook #'fsb-measure--start-watch 99)
+  (let ((orig-early (expand-file-name "early-init.el" user-emacs-directory)))
+    (when (file-readable-p orig-early)
+      (load orig-early nil t t)))
+  ;; Keep package directory first even if early-init modified `load-path'.
+  (fsb-measure--prepend-package-dir))
+
+(defun fsb-measure-run-init ()
+  "Evaluate the user's real `init.el' while keeping the tested package first."
+  (fsb-measure--prepend-package-dir)
+  (let* ((real-ued (file-name-as-directory
+                    (expand-file-name user-emacs-directory)))
+         (real-init (expand-file-name "init.el" real-ued))
+         (load-file-name real-init)
+         (load-true-file-name
+          (or (ignore-errors (file-truename real-init)) real-init)))
+    (setq user-init-file real-init)
+    (when (file-readable-p real-init)
+      (with-temp-buffer
+        (let ((coding-system-for-read 'utf-8))
+          (insert-file-contents real-init))
+        (eval-buffer (current-buffer) nil real-init nil t)))
+    (fsb-measure--prepend-package-dir)))
+
+(provide 'measure-apply-timings)
+;;; measure-apply-timings.el ends here
