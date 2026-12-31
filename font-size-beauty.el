@@ -106,6 +106,7 @@
 ;; Defined in C only when Emacs is built with a window system; declare
 ;; them so byte-compilation on `emacs-nox' keeps dynamic binding.
 (defvar use-default-font-for-symbols)
+(defvar frameset-filter-alist)
 (declare-function font-info "font.c" (name &optional frame))
 (declare-function set-fontset-font "fontset.c"
                   (name target font-spec &optional frame add))
@@ -435,6 +436,20 @@ redisplay settles it.")
 
 (defvar font-size-beauty--check-timer nil
   "Idle timer that checks the fonts after a major mode change.")
+
+(defconst font-size-beauty--frame-parameters
+  '(font-size-beauty-base-height
+    font-size-beauty-base-declared
+    font-size-beauty-applied-size
+    font-size-beauty-height-cache
+    font-size-beauty-monitor-key
+    font-size-beauty-signature
+    font-size-beauty-result
+    font-size-beauty-saved-family
+    font-size-beauty-saved-weight
+    font-size-beauty-weight-retries
+    font-size-beauty-pending-visible)
+  "The frame parameters that hold the state of this library.")
 
 (defconst font-size-beauty--options
   '(font-size-beauty-fonts font-size-beauty-size font-size-beauty-weight
@@ -1429,6 +1444,8 @@ changed, and a weight set earlier is given back."
 Return the families used, as ((ROLE . FAMILY)).  A role with no family
 that exists is left alone."
   (font-size-beauty--apply-weight)
+  (unless (font-size-beauty--first-family 'ascii)
+    (font-size-beauty--restore-family))
   (let (used)
     (dolist (role (append '(ascii japanese emoji)
                           (cl-remove-if (lambda (role)
@@ -1441,10 +1458,8 @@ that exists is left alone."
           (push (cons role family) used))))
     (nreverse used)))
 
-(defun font-size-beauty--restore-fonts ()
-  "Give the default face the family it had before this library set it.
-The fontsets keep what was set, because it cannot be told apart from
-the entries that were there before."
+(defun font-size-beauty--restore-family ()
+  "Give the default face the family it had before this library set it."
   (unless (eq font-size-beauty--saved-family 'unset)
     (let ((fallback (cl-some (lambda (frame)
                                (frame-parameter
@@ -1466,9 +1481,7 @@ the entries that were there before."
               (set-face-attribute 'default frame :family family)
               (font-size-beauty--mark-ns-face-dirty frame))))
         (set-frame-parameter frame 'font-size-beauty-saved-family nil))))
-  (setq font-size-beauty--saved-family 'unset
-        font-size-beauty--applied-fonts nil
-        font-size-beauty--applied-weights nil))
+  (setq font-size-beauty--saved-family 'unset))
 
 ;;; Fonts
 
@@ -2841,6 +2854,12 @@ frame parameter `font-size-beauty-result' and in
                       (font-size-beauty--save-disk-cache))
                   (error (setq err-msg (error-message-string err)
                                font-size-beauty--last-error err-msg)
+                         ;; Without a signature `--check-fonts' would run
+                         ;; into the same error at each major mode.
+                         (when (frame-live-p frame)
+                           (set-frame-parameter
+                            frame 'font-size-beauty-signature
+                            (ignore-errors (font-size-beauty--signature))))
                          (message "font-size-beauty: setup failed: %s"
                                   err-msg)))
               (font-size-beauty--record-timing
@@ -3059,6 +3078,12 @@ A height that the theme sets is noticed by
 `font-size-beauty--frame-base-height'."
   (font-size-beauty--schedule-external 'theme))
 
+(defun font-size-beauty--language-changed ()
+  "Adjust after the language environment changed.
+Emacs replaces `char-width-table' then, and the table that this library
+installed for `font-size-beauty-wide-width' with it."
+  (font-size-beauty--schedule-external 'font-change))
+
 (defconst font-size-beauty--font-attributes
   '(:family :foundry :width :height :weight :slant :font :fontset)
   "Face attributes that change the font.")
@@ -3203,15 +3228,7 @@ or the height declared for the default face."
           (when height
             (set-face-attribute 'default frame :height height)
             (font-size-beauty--mark-ns-face-dirty frame))))
-      (dolist (parameter '(font-size-beauty-base-height
-                           font-size-beauty-base-declared
-                           font-size-beauty-applied-size
-                           font-size-beauty-height-cache
-                           font-size-beauty-monitor-key
-                           font-size-beauty-signature
-                           font-size-beauty-result
-                           font-size-beauty-weight-retries
-                           font-size-beauty-pending-visible))
+      (dolist (parameter font-size-beauty--frame-parameters)
         (set-frame-parameter frame parameter nil)))))
 
 (defun font-size-beauty--enable ()
@@ -3225,6 +3242,11 @@ An invalid option leaves the mode off."
        (font-size-beauty--disable))
      (setq font-size-beauty-mode nil)
      (signal (car err) (cdr err))))
+  (with-eval-after-load 'frameset
+    ;; `desktop-save-mode' saves the frame parameters: the height and the
+    ;; family to give back belong to this session only.
+    (dolist (parameter font-size-beauty--frame-parameters)
+      (setf (alist-get parameter frameset-filter-alist) :never)))
   (add-hook 'after-make-frame-functions #'font-size-beauty-apply)
   (add-hook 'move-frame-functions #'font-size-beauty--frame-moved)
   (add-hook 'window-state-change-functions
@@ -3233,6 +3255,8 @@ An invalid option leaves the mode off."
             #'font-size-beauty--monitors-changed)
   (add-hook 'enable-theme-functions #'font-size-beauty--theme-changed)
   (add-hook 'disable-theme-functions #'font-size-beauty--theme-changed)
+  (add-hook 'set-language-environment-hook
+            #'font-size-beauty--language-changed)
   (add-hook 'after-setting-font-hook #'font-size-beauty--schedule)
   (add-hook 'after-change-major-mode-hook #'font-size-beauty--schedule-check)
   (dolist (pair font-size-beauty--advices)
@@ -3259,6 +3283,8 @@ An invalid option leaves the mode off."
                #'font-size-beauty--monitors-changed)
   (remove-hook 'enable-theme-functions #'font-size-beauty--theme-changed)
   (remove-hook 'disable-theme-functions #'font-size-beauty--theme-changed)
+  (remove-hook 'set-language-environment-hook
+               #'font-size-beauty--language-changed)
   (remove-hook 'after-setting-font-hook #'font-size-beauty--schedule)
   (remove-hook 'after-change-major-mode-hook
                #'font-size-beauty--schedule-check)
@@ -3287,7 +3313,11 @@ An invalid option leaves the mode off."
   (font-size-beauty--uninstall-emoji-composition)
   (font-size-beauty--uninstall-pad-composition)
   (font-size-beauty--uninstall-width-table)
-  (font-size-beauty--restore-fonts)
+  ;; The fontsets keep what was set, because it cannot be told apart from
+  ;; the entries that were there before.
+  (font-size-beauty--restore-family)
+  (setq font-size-beauty--applied-fonts nil
+        font-size-beauty--applied-weights nil)
   (font-size-beauty--restore-weight)
   ;; Each frame realizes its fonts from its own fontset.  This comes
   ;; before the heights: it makes Emacs take the height of a frame from

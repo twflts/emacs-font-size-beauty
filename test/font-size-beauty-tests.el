@@ -1617,6 +1617,104 @@ whole CJK range with a test font.")
         (font-size-beauty-mode -1))
       (should (equal before (face-attribute 'default :family t))))))
 
+(ert-deftest font-size-beauty-test-gui-ascii-taken-out-restores-family ()
+  "Taking `ascii' out of the fonts gives the family back, the mode on."
+  (font-size-beauty-tests--with-gui
+    (let ((font-size-beauty-size nil)
+          (font-size-beauty-fonts '((ascii "DejaVu Sans Mono"))))
+      (skip-unless (find-font (font-spec :family "DejaVu Sans Mono")))
+      (unwind-protect
+          (progn
+            (font-size-beauty-mode 1)
+            (should (equal "DejaVu Sans Mono"
+                           (face-attribute 'default :family)))
+            ;; With the role set, the family is not taken back and forth.
+            (cl-letf (((symbol-function 'font-size-beauty--restore-family)
+                       #'ert-fail))
+              (font-size-beauty-apply nil t)
+              (should-not font-size-beauty--last-error))
+            (setq font-size-beauty-fonts '((japanese "IPAGothic")))
+            (font-size-beauty-apply nil t)
+            (should (equal "Liberation Mono"
+                           (face-attribute 'default :family)))
+            ;; The family is yours again: a later change stays.
+            (set-face-attribute 'default nil :family "DejaVu Sans Mono")
+            (font-size-beauty-apply nil t)
+            (font-size-beauty-mode -1)
+            (should (equal "DejaVu Sans Mono"
+                           (face-attribute 'default :family))))
+        (font-size-beauty-mode -1)))))
+
+(ert-deftest font-size-beauty-test-gui-failed-frame-not-tried-again ()
+  "A major mode does not repeat a failed adjustment of a frame."
+  (font-size-beauty-tests--with-gui
+    (let ((font-size-beauty-size nil))
+      (unwind-protect
+          (progn
+            (font-size-beauty-mode 1)
+            (set-frame-parameter nil 'font-size-beauty-signature nil)
+            (setq font-size-beauty-size 'big)
+            (let ((inhibit-message t))
+              (font-size-beauty-apply nil t))
+            (should font-size-beauty--last-error)
+            (when (timerp font-size-beauty--timer)
+              (cancel-timer font-size-beauty--timer))
+            (setq font-size-beauty--timer nil)
+            (font-size-beauty--check-fonts)
+            (should-not font-size-beauty--timer))
+        (setq font-size-beauty-size nil
+              font-size-beauty--last-error nil)
+        (font-size-beauty-mode -1)))))
+
+(ert-deftest font-size-beauty-test-gui-frame-parameters-not-saved ()
+  "The state in the frame parameters stays out of a saved desktop."
+  (require 'frameset)
+  (font-size-beauty-tests--with-gui
+    (let ((font-size-beauty-size 14)
+          (font-size-beauty-fonts '((ascii "Liberation Mono")))
+          (own (lambda (entry)
+                 (string-prefix-p "font-size-beauty-"
+                                  (symbol-name (car entry)))))
+          (frameset-filter-alist (copy-tree frameset-filter-alist)))
+      (unwind-protect
+          (progn
+            (font-size-beauty-mode 1)
+            (let ((parameters (cl-remove-if-not own (frame-parameters))))
+              (should parameters)
+              ;; The list has all of them, and so does the clean-up.
+              (dolist (entry parameters)
+                (should (memq (car entry)
+                              font-size-beauty--frame-parameters))))
+            (should-not (cl-some own (caar (frameset-states
+                                            (frameset-save
+                                             (list (selected-frame))))))))
+        (font-size-beauty-mode -1))
+      (should-not (cl-some (lambda (entry)
+                             (and (funcall own entry) (cdr entry)))
+                           (frame-parameters))))))
+
+(ert-deftest font-size-beauty-test-gui-language-keeps-wide-symbols ()
+  "The wide symbols count two columns after a change of the language."
+  (font-size-beauty-tests--with-gui
+    (let ((font-size-beauty-wide-width t)
+          (language current-language-environment))
+      (unwind-protect
+          (progn
+            (set-language-environment "Japanese")
+            (font-size-beauty-mode 1)
+            (set-language-environment "English")
+            (should (timerp font-size-beauty--timer))
+            (cancel-timer font-size-beauty--timer)
+            (font-size-beauty--reapply-all)
+            (should (= 2 (char-width ?○)))
+            (should (= 1.0 (font-size-beauty-tests--ratio "○")))
+            (font-size-beauty-mode -1)
+            (should (= 1 (char-width ?○)))
+            (should-not (memq #'font-size-beauty--language-changed
+                              set-language-environment-hook)))
+        (font-size-beauty-mode -1)
+        (set-language-environment language)))))
+
 (ert-deftest font-size-beauty-test-gui-fonts-unspecified-family-restored ()
   "The family comes back when no family was declared for new frames.
 That is the case of `emacs -Q', where the font of the frame decides."
