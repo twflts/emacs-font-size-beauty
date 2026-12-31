@@ -200,10 +200,17 @@ Safe when `font-size-beauty.el' is not loaded."
              (scheduled (plist-get timeline :scheduled-at))
              (first-start (plist-get timeline :first-start-at))
              (first-end (plist-get timeline :first-end-at))
-             (runs (or (plist-get timeline :startup-runs) 0)))
+             (runs (or (plist-get timeline :startup-runs) 0))
+             (first (and first-start
+                         (cl-find first-start timings
+                                  :key (lambda (entry)
+                                         (plist-get entry :started-at))))))
         (font-size-beauty-diag--insert
          "startup applied: %s  startup runs: %d"
-         (if first-end "yes" "no") runs)
+         (cond ((plist-get first :error) "failed")
+               (first-end "yes")
+               (t "no"))
+         runs)
         (font-size-beauty-diag--insert
          "  enabled-at=%s  scheduled-at=%s"
          (if enabled (format-time-string "%H:%M:%S.%3N" enabled) "-")
@@ -257,6 +264,19 @@ No setting is changed.  Only a GUI frame is supported."
   (interactive)
   (unless (display-graphic-p)
     (user-error "Run in a GUI frame (with a daemon: emacsclient -c)"))
+  (let ((buffer (get-buffer-create "*font-size-beauty-diag*")))
+    (condition-case err
+        (font-size-beauty-diag--print buffer)
+      (error
+       ;; What was printed so far matters most when something is broken.
+       (with-current-buffer buffer
+         (let ((inhibit-read-only t))
+           (goto-char (point-max))
+           (insert (format "\nSTOPPED by an error: %S\n" err))))
+       (pop-to-buffer buffer)))))
+
+(defun font-size-beauty-diag--print (buf)
+  "Print the diagnostics into the buffer BUF and display it."
   ;; Settle pending NS `face_change' before calling `font-at' repeatedly.
   (when (and (eq (window-system) 'ns)
              (not inhibit-redisplay)
@@ -269,8 +289,7 @@ No setting is changed.  Only a GUI frame is supported."
               (font-size-beauty-diag--glyph-line font string))
             (decode (name) (font-size-beauty-diag--decode name))
             (font-name (font) (font-size-beauty-diag--font-name font)))
-    (let ((buf (get-buffer-create "*font-size-beauty-diag*"))
-          (result (or (frame-parameter nil 'font-size-beauty-result)
+    (let ((result (or (frame-parameter nil 'font-size-beauty-result)
                     (bound-and-true-p font-size-beauty-last-result)))
           rows)
       (with-current-buffer buf
@@ -289,12 +308,14 @@ No setting is changed.  Only a GUI frame is supported."
           (emit "system-configuration-features: %s"
                 system-configuration-features)
           (emit "daemonp: %s" (daemonp))
-          (emit "user-init-file: %s  init-file-had-error: %s  -Q: %s"
-                user-init-file
+          (emit "user-init-file: %s  init-file-had-error: %s  -q or -Q: %s"
+                (and user-init-file (abbreviate-file-name user-init-file))
                 (bound-and-true-p init-file-had-error)
                 (null user-init-file))
           (emit "font-size-beauty loaded from: %s"
-                (safely (lambda () (locate-library "font-size-beauty"))))
+                (safely (lambda ()
+                          (let ((file (locate-library "font-size-beauty")))
+                            (and file (abbreviate-file-name file))))))
           (emit "font-size-beauty-mode: %s  last error: %s"
                 (if (boundp 'font-size-beauty-mode)
                     font-size-beauty-mode
@@ -322,7 +343,7 @@ No setting is changed.  Only a GUI frame is supported."
                 (if (fboundp 'frame-scale-factor)
                     (safely #'frame-scale-factor)
                   "(undefined)"))
-          (dolist (attrs (display-monitor-attributes-list))
+          (dolist (attrs (ignore-errors (display-monitor-attributes-list)))
             (let* ((geometry (cdr (assq 'geometry attrs)))
                    (mm-size (cdr (assq 'mm-size attrs)))
                    ;; (WIDTH HEIGHT), or (WIDTH . HEIGHT) on some systems.
@@ -363,7 +384,7 @@ No setting is changed.  Only a GUI frame is supported."
             (emit "font-size-beauty-scale (replaces the measured scale): %S"
                   (and (boundp 'font-size-beauty-scale)
                        font-size-beauty-scale)))
-          (let ((attrs (frame-monitor-attributes)))
+          (let ((attrs (ignore-errors (frame-monitor-attributes))))
             (emit "monitor of this frame: name=%S geometry=%S mm-size=%S"
                   (cdr (assq 'name attrs))
                   (cdr (assq 'geometry attrs))
@@ -508,12 +529,13 @@ No setting is changed.  Only a GUI frame is supported."
                                 (safely
                                  (lambda ()
                                    (font-size-beauty--pixels-per-inch nil)))))
-                  (pixels (aref (font-info (face-font 'default)) 2)))
+                  (pixels (ignore-errors
+                            (aref (font-info (face-font 'default)) 2))))
               (emit (concat "pixels per inch d of this monitor (nil: no "
                             "usable mm-size, the limit is not applied): %S")
                     density)
               (emit "size of the text now: %s mm (%s px)"
-                    (if (numberp density)
+                    (if (and (numberp density) (numberp pixels))
                         (format "%.2f" (/ (* 25.4 pixels) density))
                       "unknown")
                     pixels))
@@ -574,8 +596,10 @@ No setting is changed.  Only a GUI frame is supported."
              "%s %s" s
              (safely
               (lambda () (glyph-line (font-size-beauty-diag--font-at s) s)))))
-          ;; No font is opened in Lisp here: Emacs can close such a font
-          ;; behind the back of Lisp (`clear-font-cache') and crash.
+          ;; No font object is kept in Lisp: Emacs can close such a font
+          ;; behind the back of Lisp (`clear-font-cache') and crash.  The
+          ;; fonts that section 10 opens are used at once, without a
+          ;; redisplay in between.
 
           ;; Section 9: what the fontsets hold for a few characters, to
           ;; tell why a character is drawn with the font it is.
@@ -660,9 +684,10 @@ No setting is changed.  Only a GUI frame is supported."
                             (font-size-beauty-diag--ink drawn))))
             (emit "fonts of the family (upright), ink at 100 px and at %s px:"
                   size)
-            (dolist (entity (safely
-                             (lambda ()
-                               (list-fonts (font-spec :family family)))))
+            ;; Without a family, `list-fonts' would return every font.
+            (dolist (entity (and family
+                                 (ignore-errors
+                                   (list-fonts (font-spec :family family)))))
               (when (and (fontp entity)
                          (eq (font-get entity :slant) 'normal))
                 (emit "  %-52s :weight %-10S ink %s | %s"

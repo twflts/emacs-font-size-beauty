@@ -3569,6 +3569,65 @@ That is the case of `emacs -Q', where the font of the frame decides."
                   (font-size-beauty--compose-pad vs-gstring 'L2R nil t)))
       (should-not (font-size-beauty--compose-pad single-gstring 'L2R nil t)))))
 
+(ert-deftest font-size-beauty-test-gui-diag-survives-errors ()
+  "The diagnostics print what they can when a function of Emacs fails."
+  (require 'font-size-beauty-diag)
+  (font-size-beauty-tests--with-gui
+    (cl-flet ((text ()
+                (save-window-excursion
+                  (font-size-beauty-diag)
+                  (with-current-buffer "*font-size-beauty-diag*"
+                    (buffer-string)))))
+      (unwind-protect
+          (progn
+            (dolist (function '(font-info list-fonts
+                                display-monitor-attributes-list
+                                frame-monitor-attributes))
+              (cl-letf (((symbol-function function)
+                         (lambda (&rest _) (error "Injected"))))
+                (let ((text (text)))
+                  (should (string-search "== 12. Row widths" text))
+                  (should-not (string-search "STOPPED" text)))))
+            ;; An error at another place still shows the earlier sections.
+            (cl-letf (((symbol-function 'font-family-list)
+                       (lambda (&rest _) (error "Injected"))))
+              (let ((text (text)))
+                (should (string-search "== 2. Monitors" text))
+                (should (string-search "STOPPED by an error: (error \"Injected\")"
+                                       text)))))
+        (when (get-buffer "*font-size-beauty-diag*")
+          (kill-buffer "*font-size-beauty-diag*"))))))
+
+(ert-deftest font-size-beauty-test-gui-diag-hides-the-home ()
+  "The report, which is meant to be shared, does not name the home."
+  (require 'font-size-beauty-diag)
+  (font-size-beauty-tests--with-gui
+    (let ((user-init-file (expand-file-name "~/.emacs.d/init.el")))
+      (unwind-protect
+          (save-window-excursion
+            (font-size-beauty-diag)
+            (with-current-buffer "*font-size-beauty-diag*"
+              (goto-char (point-min))
+              (should (search-forward "user-init-file: ~/.emacs.d/init.el"
+                                      nil t))))
+        (when (get-buffer "*font-size-beauty-diag*")
+          (kill-buffer "*font-size-beauty-diag*"))))))
+
+(ert-deftest font-size-beauty-test-diag-reports-a-failed-startup ()
+  "A first adjustment that failed is not reported as applied."
+  (require 'font-size-beauty-diag)
+  (dolist (case '((nil . "startup applied: yes")
+                  ("boom" . "startup applied: failed")))
+    (let ((font-size-beauty--startup-timeline
+           '(:enabled-at 1.0 :first-start-at 2.0 :first-end-at 3.0))
+          (font-size-beauty--timings
+           (list '(:started-at 5.0 :total-ms 1.0 :reason theme)
+                 (list :started-at 2.0 :total-ms 1.0 :reason 'startup
+                       :error (car case)))))
+      (with-temp-buffer
+        (font-size-beauty-diag--emit-timings)
+        (should (string-search (cdr case) (buffer-string)))))))
+
 (ert-deftest font-size-beauty-test-idle-delay-change-keeps-cache ()
   "Changing `font-size-beauty-idle-delay' does not invalidate the cache."
   (let ((font-size-beauty--options-changed nil)
