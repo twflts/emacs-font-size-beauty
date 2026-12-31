@@ -5,7 +5,7 @@
 ;; Author: twofaults <twofaults@users.noreply.github.com>
 ;; Assisted-by: Claude Code:claude-sonnet-5-5
 ;; Maintainer: twofaults <twofaults@users.noreply.github.com>
-;; URL: https://github.com/twofaults/font-size-beauty
+;; URL: https://github.com/twflts/emacs-font-size-beauty
 ;; Version: 0.1.0
 ;; Keywords: faces, i18n, convenience
 

@@ -4,7 +4,7 @@
 
 This document records the upstream GNU Emacs issues (primarily surfacing on the macOS NS port) that `font-size-beauty` works around, along with their observed C-level behavior and why the package adopts specific safeguards. See [details.md](details.md) for general usage and [design.md](design.md) (Japanese) for design decisions.
 
-Note: Both issues below were observed only when Emacs Lisp code directly invokes `set-fontset-font` / `clear-face-cache` followed by `font-at` without an intervening redisplay. Neither issue has been reported upstream (`bug-gnu-emacs`) yet; upstream reports are planned once minimal debugging traces are prepared.
+Note: Both issues below were observed only when Emacs Lisp code directly invokes `set-fontset-font` / `clear-face-cache` followed by `font-at` without an intervening redisplay. Neither issue has been reported upstream (`bug-gnu-emacs`) yet; we are considering upstream reports once minimal debugging traces are prepared.
 
 
 ## Summary of Workarounds
@@ -55,7 +55,7 @@ Because `set-face-attribute`, `clear-composition-cache`, and external theme/init
     - `font-size-beauty-apply` cancels pending `font-size-beauty--check-timer` on entry; `font-size-beauty--check-fonts` skips while applying or when NS cannot redisplay; `font-size-beauty--reapply-all` and external triggers (option/monitor/theme/frame changes) arriving during `apply` set `font-size-beauty--reapply-pending` so a single readjustment is scheduled once `apply` exits.
 4. `font-size-beauty-diag` also runs one `(redisplay t)` on visible NS frames (when `inhibit-redisplay` is `nil`) before its `font-at` probes.
 
-This adds zero redisplay overhead on Linux and Windows, avoids repeated redisplays during long `font-at` loops on macOS NS, and guarantees pending `face_change` state is settled once before the first `font-at` after any face invalidation.
+This adds zero redisplay overhead on Linux and Windows, avoids repeated redisplays during long `font-at` loops on macOS NS, and settles pending `face_change` state before the first `font-at` after a face invalidation, or skips `font-at` when it cannot.
 
 
 ## Bug 2: `face_at_string_position` NULL Dereference After `set-fontset-font` / `clear-face-cache`

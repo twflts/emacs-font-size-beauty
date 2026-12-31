@@ -11,7 +11,7 @@ This document complements [README.md](../README.md) with problem background, det
 
 Emacs specifies font size in points (`:height` is in 1/10 pt), and the resolution used to convert points to pixels varies by OS. Unlike browsers or terminals that take pixels and look roughly uniform everywhere, Emacs requires tuning `:height` separately for every OS and display scale.
 
-- Problem: the same `:height` renders at different pixel sizes depending on the OS and scale (`:height` 105 gives 14 px on Windows at 100%, 10.5 px on macOS, and 21 px on Windows at 150%), forcing per-environment measurements and branches in `init.el`.
+- Problem: the same `:height` renders at different pixel sizes depending on the OS and scale (`:height` 105 gives 14 px on Windows at 100%, 10.5 px on macOS (calculated), and 21 px on Windows at 150%), forcing per-environment measurements and branches in `init.el`.
 - Solution: specify a size in logical pixels (e.g., `14`) in `font-size-beauty-size`. The package measures the environment's scale and searches for the `:height` that produces `round(14 * scale)` pixels using one formula across all operating systems. Combined with candidate lists in `font-size-beauty-fonts`, `init.el` needs no OS branches or hardcoded measurements.
 - Note: while `ascii` in `font-size-beauty-fonts` or `font-size-beauty-size` is set, the package owns the `:family` and `:height` of the `default` face. Changes made via `set-face-attribute` from `init.el` or other packages are overwritten on re-adjustment; modify the options instead. When both are `nil`, neither attribute is touched (see [Setting fonts yourself with standard APIs](../README.md#setting-fonts-yourself-with-standard-apis)).
 
@@ -41,7 +41,6 @@ See [Quick Start](../README.md#quick-start) for `setq`, `use-package`, and `leaf
 Limits and notes:
 
 - Range replacement override: when `prepend` is ineffective for `japanese`, `emoji`, or a script role and range replacement runs, both the default fontset and the frame fontset are updated. Because the frame fontset takes precedence, subsequent `(set-fontset-font t RANGE FONT)` calls on those ranges will not take effect (verified by forcing replacement under Xvfb; untested on Windows). If you need different fonts for specific subranges (such as plane-2 kanji), omit that role and configure `set-fontset-font` manually.
-- Overwriting `:family` and `:height`: while `ascii` in `font-size-beauty-fonts` and `font-size-beauty-size` are set, the package manages those `default` face attributes and overwrites later `set-face-attribute` calls on re-adjustment. Change the options instead.
 - Restoring on disable: turning off the mode restores `:family` and `:height` to their prior values, whereas fontset assignments remain because Emacs does not support reverting them cleanly.
 
 
@@ -88,7 +87,7 @@ See [Choosing how CJK glyphs and symbols are drawn](../README.md#choosing-how-cj
 - Default: CJK glyphs are enlarged, while symbols present in the default font render at one cell in that font.
 - `string-width` vs. rendered width on ambiguous-width symbols:
     - Japanese locale (`char-width` is 2): Default and Style B draw symbols present in the default font (`○`, `→`, `─`, `│`, etc.) in 1 cell, causing a mismatch. Style A matches.
-    - English locale (`char-width` is 1): Default and Style B draw symbols absent from the default font (`△`, `□`, `★`, `①`, `※`, etc.) in 2 cells, causing a mismatch. Style A matches.
+    - English locale (`char-width` is 1): Default and Style B draw symbols absent from the default font (`△`, `★`, `①`, `※`, etc.) in 2 cells. In Default, `string-width` is 1 too and disagrees. In Style B, `string-width` counts the composed glyph and returns 2, which agrees, while `char-width` stays 1 (checked on Emacs 29.3). Style A matches.
 
 
 ### Default: Pros and Cons
@@ -100,7 +99,7 @@ See [Choosing how CJK glyphs and symbols are drawn](../README.md#choosing-how-cj
     - Box-drawing characters in the default font stay continuous at 1 cell, preserving ASCII-aligned boxes.
 - Cons:
     - CJK glyphs are enlarged and look larger than expected for the chosen size (~1.2x).
-    - `string-width` disagrees with rendered width for ambiguous-width symbols (`○`, `→`, `─`, `│` in Japanese locales; `△`, `□`, `★`, `①`, `※` in English locales).
+    - `string-width` disagrees with rendered width for ambiguous-width symbols (`○`, `→`, `─`, `│` in Japanese locales; `△`, `★`, `①`, `※` in English locales).
     - Symbol sizes are inconsistent depending on whether the default font contains the glyph.
 
 
@@ -127,7 +126,7 @@ See [Choosing how CJK glyphs and symbols are drawn](../README.md#choosing-how-cj
 - Cons:
     - Increases rendering time (see [CJK Glyph Sizing (`rescale` vs `pad`)](#cjk-glyph-sizing-rescale-vs-pad) for benchmarks).
     - Glyphs appear smaller with wider spacing.
-    - Has the same `string-width` vs. rendered width discrepancies as Default.
+    - In Japanese locales, `string-width` disagrees with the rendered width for the same symbols as in Default. In English locales, only `char-width` disagrees.
     - Under `text-scale-mode` or faces with different `:height`, rounding can leave up to 1 px error per character (up to 2 px on Windows).
     - Untested on real macOS hardware, and cannot be combined with `font-size-beauty-wide-width` (`user-error`).
 
@@ -138,7 +137,7 @@ See [Choosing how CJK glyphs and symbols are drawn](../README.md#choosing-how-cj
 
 `font-size-beauty-weight` is an alist mapping a font family name or role (`ascii`, `japanese`, `emoji`, or script name, as in `font-size-beauty-fonts`) to a weight. With the default `nil`, weights are untouched and Emacs uses the `default` face `:weight` (`normal`, equivalent to `regular`).
 
-Valid weights are: `thin`, `ultra-light`, `light`, `semi-light`, `regular`, `medium`, `semi-bold`, `bold`, `extra-bold`, and `black`.
+Common weights are `thin`, `ultra-light`, `light`, `semi-light`, `regular`, `medium`, `semi-bold`, `bold`, `extra-bold`, and `black`. The other values that Emacs accepts for `:weight` (such as `normal`) work too.
 
 ```elisp
 ;; Set only Cascadia Code to semi-light (by family name)
@@ -171,7 +170,7 @@ Details and behavior:
 
 Each string in `font-size-beauty-probe-strings` represents a single glyph that should occupy two cells. The package finds which font draws each string (ignoring the default font's family) and fits its ratio in `face-font-rescale-alist`. Add representative characters for any other full-width scripts you want aligned (see [Configuring Other Scripts](#configuring-other-scripts-hangul-chinese-cyrillic-etc)).
 
-If the residual width error exceeds `font-size-beauty-cell-tolerance`, `font-size-beauty-apply` reports a warning. See [How Widths and Ratios Are Calculated](#how-widths-and-ratios-are-calculated) for the algorithm.
+If the residual width error exceeds `font-size-beauty-cell-tolerance`, `font-size-beauty-apply` reports a warning. It appears for manual runs such as `M-x font-size-beauty-apply`, not for automatic re-adjustments. See [How Widths and Ratios Are Calculated](#how-widths-and-ratios-are-calculated) for the algorithm.
 
 
 #### Using Your Own `face-font-rescale-alist` Entries
@@ -233,7 +232,7 @@ Caveats for `pad`:
 
 ### Emoji Advance Correction
 
-When `font-size-beauty-emoji-adjust` is `t`, emoji whose integer pixel size falls short of two cells have their advance corrected per glyph. `font-size-beauty-emoji-adjust-limit` sets the maximum correction in pixels.
+When `font-size-beauty-emoji-adjust` is `t`, emoji that miss two cells at an integer pixel size have their advance widened or narrowed to two cells per glyph. `font-size-beauty-emoji-adjust-limit` sets the maximum correction in pixels.
 
 
 ### Ambiguous-Width Symbols
@@ -248,7 +247,7 @@ Setting `font-size-beauty-wide-width` to `t` makes ambiguous-width symbols (`○
 
 After detecting a font or environment change, the package waits `font-size-beauty-idle-delay` seconds (default `0.3`) before re-adjusting.
 
-For the initial adjustment after Emacs finishes startup (`window-setup-hook`), `font-size-beauty-startup-delay` (default `0.0`) is used instead so fonts apply immediately once Emacs becomes idle. Setting `font-size-beauty-startup-delay` to `nil` falls back to `font-size-beauty-idle-delay`. Changing either delay takes effect without discarding cached measurements.
+For the initial adjustment after Emacs finishes startup (`window-setup-hook`), `font-size-beauty-startup-delay` (default `0.0`) is used instead so fonts apply immediately once Emacs becomes idle. Setting `font-size-beauty-startup-delay` to `nil` falls back to `font-size-beauty-idle-delay`. Enabling the mode after startup adjusts immediately. Changing either delay takes effect without discarding cached measurements.
 
 
 ### Persistent Cache
@@ -256,7 +255,10 @@ For the initial adjustment after Emacs finishes startup (`window-setup-hook`), `
 Measured heights, rescale ratios, symbol plans, and wide-symbol width ranges are saved as plain Lisp data in `font-size-beauty-cache-file` (default `(locate-user-emacs-file "font-size-beauty-cache.eld")`) so subsequent Emacs startups skip redundant measurements.
 
 - Set `font-size-beauty-cache-file` to `nil` to disable disk persistence (in-memory caching within the session remains active).
-- The cache records the schema version, Emacs version, `system-type`, and `window-system`; files from another environment or unreadable/corrupted files are ignored safely without error.
+- The cache records the schema version, Emacs version, `system-type`, and `window-system`; files from another environment, unreadable or corrupted files, and values of the wrong type are ignored without an error and measured again.
+- At most 500 entries are saved; beyond that, the oldest ones are left out.
+- When a cached ratio misses two cells by more than `font-size-beauty-cell-tolerance`, it is measured again, once per session. Smaller differences and updates of the symbol fonts are not detected, so run `M-x font-size-beauty-refresh` after updating a font.
+- Emacs versions or window systems that share the file overwrite each other's cache and measure more often. Give each its own `font-size-beauty-cache-file`.
 - Run `M-x font-size-beauty-refresh` to clear both the in-memory and on-disk caches and re-measure from scratch.
 
 
@@ -351,7 +353,7 @@ When OS scaling does not match panel density (such as a 135 DPI Linux laptop lef
 ;; Keep text at least 3.0 mm tall on every monitor
 (setq font-size-beauty-min-physical-size 3.0)
 ;; Specify per monitor (names appear in M-x font-size-beauty-diag output)
-(setq font-size-beauty-min-physical-size '(("eDP-1" . 3.0)))
+(setq font-size-beauty-min-physical-size '(("eDP-1" . 3.0) (t . 2.8)))
 ```
 
 Whenever `round(M * d / 25.4)` exceeds `E`, the physical height is below `M` mm and `E` is raised. Real-machine diagnostic examples (`size = 14`):
@@ -388,7 +390,7 @@ For each font drawing a string in `font-size-beauty-probe-strings` (excluding th
 1. Initial estimate (at 8x size): to minimize integer-pixel rounding error, `"a"` (`cell8`) and the sample string (`width`) are measured with `string-pixel-width` at `:height 8.0`, giving `estimate = (2 * cell8) / width`.
 2. Real-size search: starting from `estimate`, the package steps up and down in increments equivalent to 0.5 px (`±k * (0.5 / base)`, where `base` is the default font's pixel size), measuring real-size `string-pixel-width` to minimize `|width - 2 * cell|` (`cell` is the real-size width of `"a"`).
     - Because width increases monotonically with ratio, each direction stops as soon as the error grows.
-    - For emoji fonts with emoji advance correction enabled, narrower widths are preferred on ties because correction only adds width.
+    - For emoji fonts with emoji advance correction enabled, the narrower width is preferred on ties, so that the correction adds space.
 3. Error check and caching: if the absolute relative error `|(width / (2 * cell)) - 1.0|` exceeds `font-size-beauty-cell-tolerance`, `font-size-beauty-apply` emits a warning. Both estimates and fitted ratios are cached to skip re-measurement under identical conditions.
 
 
@@ -405,7 +407,7 @@ When integer pixel sizes leave a 1–2 px gap after rescaling and `font-size-bea
 
 When `font-size-beauty-cjk-fit` is `'pad`, non-emoji target fonts are handled as follows:
 
-1. If the 8x estimate is `>= 1.0` (two cells are at least as wide as the CJK glyph), the rescale ratio is fixed at `1.0` (skipping the real-size search) and only the glyph advance is widened to 2 cells (1 cell for half-width forms).
+1. If the 8x estimate is `>= 1.0` and `< 2.0` (two cells are at least as wide as the CJK glyph), the rescale ratio is fixed at `1.0` (skipping the real-size search) and only the glyph advance is widened to 2 cells (1 cell for half-width forms).
 2. Given `missing = target_width - glyph_width`, all glyphs in the cluster are shifted right by `missing / 2` (integer division) to center them, and `missing` is added to the last glyph's advance (when `missing` is odd, the left margin is 1 px narrower).
 3. If the 8x estimate is `< 1.0` (two cells are narrower than the CJK glyph), padding would overlap neighboring cells, so the package shrinks the font via the same ratio search as `rescale`.
 
@@ -414,7 +416,7 @@ When `font-size-beauty-cjk-fit` is `'pad`, non-emoji target fonts are handled as
 
 - Child frames (such as completion pop-ups) are not adjusted; they inherit their parent frame's font and global rescale ratios.
 - Faces using a different family from the `default` face (`buffer-face-mode`, `face-remap-add-relative`) are not measured and reuse the ratios fitted to the default font. Buffer-local display changes (`text-scale-mode`, `buffer-face-mode`) do not interfere with frame height adjustment.
-- Packages that overwrite the `default` face height or family after every adjustment cannot be combined with `font-size-beauty-size` or `font-size-beauty-fonts`. If more than 5 adjustments occur within 10 seconds, the next adjustment is delayed by 10 seconds and a warning is displayed once.
+- Packages that overwrite the `default` face height or family after every adjustment cannot be combined with `font-size-beauty-size` or `font-size-beauty-fonts`. Once 5 automatic adjustments have run within 10 seconds, the next adjustment is delayed by 10 seconds and a warning is displayed once.
 - Under `font-size-beauty-cjk-fit` set to `'pad`, padded targets are tracked by `(family . pixel-size)` pairs so frames of different sizes maintain separate padding widths.
 - Because `face-font-rescale-alist` is global per font family, frames displaying the same family at different pixel sizes may differ by 1 px.
 - Emoji sequences with ZWJ or variation selectors render as one glyph, while `string-width` counts individual code points.

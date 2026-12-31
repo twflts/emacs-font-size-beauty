@@ -11,7 +11,7 @@
 
 Emacs はフォントサイズを pt 単位（`:height` は 1/10 pt）で指定するが、pt から px への換算解像度は OS ごとに異なる。px 指定でほぼ一定の見た目になるブラウザやターミナルとは異なり、Emacs では OS や拡大率ごとに `:height` を個別調整する必要がある。
 
-- 課題: 同じ `:height` でも OS や拡大率によって大きさが変わる（`:height` 105 は Windows 100% で 14 px、macOS で 10.5 px、Windows 150% で 21 px）。環境ごとに実測し、`init.el` に条件分岐を書く手間がかかる
+- 課題: 同じ `:height` でも OS や拡大率によって大きさが変わる（`:height` 105 は Windows 100% で 14 px、macOS で 10.5 px（計算値）、Windows 150% で 21 px）。環境ごとに実測し、`init.el` に条件分岐を書く手間がかかる
 - 解決: `font-size-beauty-size` に論理 px（例: 14）を指定する。パッケージが環境の拡大率を測定し、`round(14 × 拡大率)` px に一致する `:height` を探索して設定する。計算式は全環境で共通であり、`font-size-beauty-fonts` の候補リストと組み合わせれば `init.el` の OS 分岐や測定値は不要になる
 - 注意: `font-size-beauty-fonts` の `ascii` や `font-size-beauty-size` を設定している間、デフォルトフェイスの `:family` と `:height` はパッケージが管理する。`init.el` や他のパッケージが `set-face-attribute` で変更しても再調整時に上書きされるため、変更時はオプション側を書き換える。両オプションが `nil` ならパッケージは `:family` と `:height` に触れない（[標準の API で自分で指定する](../README_ja.md#標準の-api-で自分で指定する)を参照）
 
@@ -31,7 +31,7 @@ Emacs はフォントサイズを pt 単位（`:height` は 1/10 pt）で指定�
 
 ### パッケージにフォントと大きさを任せる場合の ROLE
 
-基本的な設定例（`setq` および `leaf.el`）は [Quick Start](../README_ja.md#quick-start) を参照する。
+基本的な設定例（`setq`・`use-package`・`leaf.el`）は [Quick Start](../README_ja.md#quick-start) を参照する。
 
 `font-size-beauty-fonts` に指定できる ROLE（役割）は 4 種類ある。省略した役割は利用者の既存設定のまま維持される。
 
@@ -43,7 +43,6 @@ Emacs はフォントサイズを pt 単位（`:height` は 1/10 pt）で指定�
 制限と注意:
 
 - 範囲置き換え時の制限: `japanese`・`emoji`・スクリプト名で `prepend` が効かず範囲置き換えが発動した場合、既定フォントセットとフレームフォントセットの両方が書き換わる。フレーム側が優先されるため、その後 `(set-fontset-font t 範囲 フォント)` を書いても効かなくなる（Xvfb で強制検証済み、Windows 実機は未確認）。面 2 の漢字だけ別フォントにするなど範囲ごとの指定が必要な場合は、その ROLE を使わず標準の `set-fontset-font` で指定する
-- `:family` と `:height` の上書き: `font-size-beauty-fonts` の `ascii` と `font-size-beauty-size` を設定している間、デフォルトフェイスの `:family` と `:height` はパッケージが管理するため、後から実行した `set-face-attribute` は再調整時に上書きされる。値を変えるときはオプション側を変更する
 - 無効化時の復元: モードを無効にすると `:family` と `:height` は有効化前の値に戻るが、フォントセットの設定は元に戻せないため残る
 
 
@@ -90,7 +89,7 @@ Emacs はフォントサイズを pt 単位（`:height` は 1/10 pt）で指定�
 - 既定: 全角字形を拡大し、デフォルトフォントにある記号はそのフォントで 1 セル描画する
 - 曖昧幅記号における `string-width` と描画幅の食い違い:
     - 日本語環境（`char-width` が 2）: 既定と方式 B ではデフォルトフォントにある記号（`○`・`→`・`─`・`│` など）が 1 セル描画となり食い違う。方式 A は一致する
-    - 英語環境（`char-width` が 1）: 既定と方式 B ではデフォルトフォントにない記号（`△`・`□`・`★`・`①`・`※` など）が 2 セル描画となり食い違う。方式 A は一致する
+    - 英語環境（`char-width` が 1）: デフォルトフォントにない記号（`△`・`★`・`①`・`※` など）は、既定と方式 B では 2 セルで描画される。既定では `string-width` も 1 で食い違う。方式 B では、`string-width` は合成後の幅を数えて 2 になり一致するが、`char-width` は 1 のままである（Emacs 29.3 で確認）。方式 A は一致する
 
 
 ### 既定のメリットとデメリット
@@ -102,7 +101,7 @@ Emacs はフォントサイズを pt 単位（`:height` は 1/10 pt）で指定�
     - デフォルトフォントにある罫線が 1 セルで連続し、ASCII 桁で組んだ枠が崩れない
 - デメリット:
     - 全角字形が拡大され、指定サイズから想定するより大きく見える（約 1.2 倍）
-    - 曖昧幅記号の `string-width` と描画幅が食い違う（日本語環境は `○`・`→`・`─`・`│` など、英語環境は `△`・`□`・`★`・`①`・`※` など）
+    - 曖昧幅記号の `string-width` と描画幅が食い違う（日本語環境は `○`・`→`・`─`・`│` など、英語環境は `△`・`★`・`①`・`※` など）
     - デフォルトフォントにある記号は小さく、ない記号は大きく描画され、大きさがそろわない
 
 
@@ -129,7 +128,7 @@ Emacs はフォントサイズを pt 単位（`:height` は 1/10 pt）で指定�
 - デメリット:
     - 描画処理時間が増える（測定値は[全角文字の字形の大きさ](#全角文字の字形の大きさ)の `pad` の注意を参照）
     - 字形が小さく、字間が広く見える
-    - 曖昧幅記号の `string-width` と描画幅が既定と同じ範囲で食い違う
+    - 日本語環境では、既定と同じ範囲の曖昧幅記号の `string-width` と描画幅が食い違う。英語環境では、`char-width` だけが食い違う
     - `text-scale-mode` などで大きさを変えると、丸めにより 1 文字あたり最大 1 px（Windows では最大 2 px）ずれる場合がある
     - macOS 実機では未確認である。また `font-size-beauty-wide-width` 有効時とは併用できない（`user-error`）
 
@@ -140,7 +139,7 @@ Emacs はフォントサイズを pt 単位（`:height` は 1/10 pt）で指定�
 
 `font-size-beauty-weight` は、フォントファミリ名または役割（`ascii`・`japanese`・`emoji`・スクリプト名など `font-size-beauty-fonts` と同じ指定）とウェイトの連想リストである。既定の `nil` ではウェイトを変更せず、デフォルトフェイスの `:weight`（Emacs 既定は `normal`、`regular` と同義）をそのまま使う。
 
-指定できるウェイトは `thin`・`ultra-light`・`light`・`semi-light`・`regular`・`medium`・`semi-bold`・`bold`・`extra-bold`・`black` の 10 種類である。
+主なウェイトは `thin`・`ultra-light`・`light`・`semi-light`・`regular`・`medium`・`semi-bold`・`bold`・`extra-bold`・`black` である。ほかに、Emacs が `:weight` に認める値（`normal` など）も使える。
 
 ```elisp
 ;; Cascadia Code だけを semi-light にする（ファミリ名で指定）
@@ -173,7 +172,7 @@ Emacs はフォントサイズを pt 単位（`:height` は 1/10 pt）で指定�
 
 `font-size-beauty-probe-strings` の各文字列は、2 セルで描画されるべき 1 グリフを表す。パッケージは各文字列を描画するフォントを調べて `face-font-rescale-alist` の倍率を調整する（デフォルトフェイスと同じフォントは対象外）。他言語のフォントも 2 セルにそろえる場合は代表文字を追加する（[他の言語のフォントを指定する](#他の言語のフォントを指定するハングル中国語キリル文字など)を参照）。
 
-倍率調整後の幅誤差が `font-size-beauty-cell-tolerance` を超える場合、`font-size-beauty-apply` が警告を表示する。計算手順の詳細は[文字幅と倍率の決め方](#文字幅と倍率の決め方)を参照する。
+倍率調整後の幅誤差が `font-size-beauty-cell-tolerance` を超える場合、`font-size-beauty-apply` が警告を表示する。警告は、`M-x font-size-beauty-apply` などの手動の実行で表示し、自動の再調整では表示しない。計算手順の詳細は[文字幅と倍率の決め方](#文字幅と倍率の決め方)を参照する。
 
 
 #### `face-font-rescale-alist` を自分で設定する場合
@@ -235,7 +234,7 @@ Emacs はフォントサイズを pt 単位（`:height` は 1/10 pt）で指定�
 
 ### 絵文字の送り幅の補正
 
-`font-size-beauty-emoji-adjust` が `t` のとき、整数ピクセルサイズでは 2 セルに届かない絵文字の送り幅をグリフ単位で補正する。`font-size-beauty-emoji-adjust-limit` で補正量の上限（px）を指定する。
+`font-size-beauty-emoji-adjust` が `t` のとき、整数ピクセルサイズでは 2 セルからずれる絵文字の送り幅を、グリフ単位で 2 セルに広げる、または狭める。`font-size-beauty-emoji-adjust-limit` で補正量の上限（px）を指定する。
 
 
 ### 曖昧幅の記号
@@ -250,7 +249,7 @@ Emacs はフォントサイズを pt 単位（`:height` は 1/10 pt）で指定�
 
 フォント変更などを検出してから再調整を実行するまで、`font-size-beauty-idle-delay` 秒（既定 `0.3`）待つ。
 
-起動完了後（`window-setup-hook`）の初回調整には、代わりに `font-size-beauty-startup-delay` 秒（既定 `0.0`）を使う。既定では起動完了後にアイドルになり次第すぐ調整を実行する。`nil` を指定すると `font-size-beauty-idle-delay` を使う。どちらの変更もキャッシュを破棄しない。
+起動完了後（`window-setup-hook`）の初回調整には、代わりに `font-size-beauty-startup-delay` 秒（既定 `0.0`）を使う。既定では起動完了後にアイドルになり次第すぐ調整を実行する。`nil` を指定すると `font-size-beauty-idle-delay` を使う。起動後に有効化したときは、待たずに調整する。どちらの変更もキャッシュを破棄しない。
 
 
 ### 永続キャッシュ
@@ -258,7 +257,10 @@ Emacs はフォントサイズを pt 単位（`:height` は 1/10 pt）で指定�
 探索した高さ・倍率・記号の割り当て計画・曖昧幅記号の幅範囲は、`font-size-beauty-cache-file`（既定 `(locate-user-emacs-file "font-size-beauty-cache.eld")`）に純粋な Lisp データとして保存し、次回以降の起動で再測定を省略する。
 
 - `font-size-beauty-cache-file` を `nil` にするとディスク保存を無効化できる（セッション内のメモリキャッシュは維持される）
-- キャッシュにはスキーマ版・Emacs バージョン・`system-type`・`window-system` を記録し、異なる環境や破損ファイルはエラーを出さず無視して再測定する
+- キャッシュにはスキーマ版・Emacs バージョン・`system-type`・`window-system` を記録し、異なる環境のファイル・破損したファイル・型の合わない値は、エラーを出さず無視して再測定する
+- 保存は最大 500 件で、超えた分は古いものから除く
+- キャッシュの倍率で 2 セルから `font-size-beauty-cell-tolerance` を超えてずれるときは、セッションごとに 1 回だけ測り直す。それ以下のずれと、記号のフォントの更新は検出しないため、フォントを更新したときは `M-x font-size-beauty-refresh` を実行する
+- Emacs のバージョンやウィンドウシステムが違う環境で同じファイルを使うと、互いに上書きして測り直しが増える。環境ごとに `font-size-beauty-cache-file` を分ける
 - `M-x font-size-beauty-refresh` を実行するとメモリとディスク上の両方のキャッシュを破棄して測り直す
 
 
@@ -353,7 +355,7 @@ Emacs はフォントサイズを pt 単位（`:height` は 1/10 pt）で指定�
 ;; 全てのモニタで文字の高さを 3.0 mm 以上にする
 (setq font-size-beauty-min-physical-size 3.0)
 ;; モニタごとに指定する（名前は M-x font-size-beauty-diag の出力にある）
-(setq font-size-beauty-min-physical-size '(("eDP-1" . 3.0)))
+(setq font-size-beauty-min-physical-size '(("eDP-1" . 3.0) (t . 2.8)))
 ```
 
 `round(M × d ÷ 25.4)` が `E` を上回るとき、物理サイズが `M` mm 未満と判定され `E` が引き上げられる。実機診断（`size = 14`）での例は次のとおりである。
@@ -390,7 +392,7 @@ Emacs はフォントサイズを pt 単位（`:height` は 1/10 pt）で指定�
 1. 初期見積もり（8 倍サイズ計測）: 整数ピクセル丸めの誤差を抑えるため、`:height 8.0`（8 倍サイズ）で `"a"` の幅 `cell8` と対象文字の幅 `width` を `string-pixel-width` で測り、`見積もり倍率 = (2 × cell8) ÷ width` を算出する
 2. 実サイズでの探索: 見積もり倍率を起点に、上下それぞれ 0.5 px 相当刻み（`±k × (0.5 ÷ base)`、`base` はデフォルトフォントのピクセルサイズ）で実サイズの `string-pixel-width` を測定し、目標幅 `2 × cell`（`cell` は実サイズでの `"a"` の幅）との差が最小の倍率を選ぶ
     - 幅は倍率に対して単調増加するため、各方向で誤差が増えた時点で探索を打ち切る
-    - 絵文字補正が有効な絵文字フォントでは幅を広げる補正しかできないため、同じ誤差であれば狭い側の倍率を優先する
+    - 絵文字補正が有効な絵文字フォントでは、同じ誤差であれば狭い側の倍率を優先する（広げる補正で済ませるため）
 3. 誤差判定とキャッシュ: 調整後の相対誤差 `(width ÷ (2 × cell)) - 1.0` の絶対値が `font-size-beauty-cell-tolerance` を超える場合、`font-size-beauty-apply` が警告を出す。見積もりおよび実サイズの探索結果はキャッシュされ、同一条件では再測定を省略する
 
 
@@ -407,7 +409,7 @@ Emacs はフォントサイズを pt 単位（`:height` は 1/10 pt）で指定�
 
 `font-size-beauty-cjk-fit` が `pad` の場合、絵文字以外の対象フォントは次の手順で幅をそろえる。
 
-1. 8 倍サイズの見積もり倍率が `1.0` 以上（2 セル幅が全角グリフ幅以上）なら倍率を `1.0` に固定して実サイズ探索を省略し、グリフの送り幅だけを 2 セル（半角形は 1 セル）へ広げる
+1. 8 倍サイズの見積もり倍率が `1.0` 以上 `2.0` 未満（2 セル幅が全角グリフ幅以上）なら倍率を `1.0` に固定して実サイズ探索を省略し、グリフの送り幅だけを 2 セル（半角形は 1 セル）へ広げる
 2. 不足幅 `missing = 目標幅 - グリフ幅` に対し、全グリフを `missing ÷ 2`（整数除算）だけ右へずらして中央に配置し、末尾のグリフの送り幅に `missing` を加える（余白が奇数のときは左側が 1 px 狭くなる）
 3. 見積もり倍率が `1.0` 未満（2 セル幅が全角グリフより狭い）場合は、広げる補正では隣のセルと重なるため、`rescale` と同様に縮小倍率を探索する
 
@@ -416,7 +418,7 @@ Emacs はフォントサイズを pt 単位（`:height` は 1/10 pt）で指定�
 
 - 子フレーム（補完候補などのポップアップ）は調整しない。親フレームと同じフォントと、全フレーム共通の倍率で描画される
 - デフォルトフェイスと異なるファミリのフェイス（`buffer-face-mode`・`face-remap-add-relative`）は測定せず、デフォルトフォント向けの倍率がそのまま使われる。バッファ単位の表示変更（`text-scale-mode`・`buffer-face-mode`）はフレーム高さの調整に影響しない
-- 調整のたびにデフォルトフェイスの高さやフォントを書き戻す他パッケージとは併用できない（`font-size-beauty-size` または `font-size-beauty-fonts` の設定中は本パッケージが `:family` と `:height` を管理するため）。10 秒間に 5 回を超える連続調整が発生した場合は、次の調整を 10 秒後に遅延しメッセージを 1 回表示する
+- 調整のたびにデフォルトフェイスの高さやフォントを書き戻す他パッケージとは併用できない（`font-size-beauty-size` または `font-size-beauty-fonts` の設定中は本パッケージが `:family` と `:height` を管理するため）。10 秒間の調整が 5 回に達した場合は、次の調整を 10 秒後に遅延しメッセージを 1 回表示する
 - `font-size-beauty-cjk-fit` が `pad` のとき、補正対象フォントはファミリと大きさの組で管理され、フレームごとの大きさの違いを保つ
 - 倍率は `face-font-rescale-alist` にフォントファミリ単位で 1 つ設定するため、同じファミリを異なるピクセルサイズの複数フレームで使うと 1 px ずれる場合がある
 - ZWJ や異体字選択子を含む絵文字列は 1 グリフとして描画されるが、`string-width` はコードポイント単位で数える

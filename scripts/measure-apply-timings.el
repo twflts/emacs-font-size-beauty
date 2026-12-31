@@ -3,7 +3,7 @@
 ;; Copyright (C) 2026  twofaults
 
 ;; Author: twofaults <twofaults@users.noreply.github.com>
-;; URL: https://github.com/twofaults/font-size-beauty
+;; URL: https://github.com/twflts/emacs-font-size-beauty
 ;; Package-Requires: ((emacs "29.1"))
 ;; Keywords: faces, convenience
 

@@ -6,24 +6,26 @@
 
 __font-size-beauty__ is an Emacs Lisp package that solves font alignment and sizing issues in graphical Emacs.
 
-When you configure separate fonts for Latin (ASCII) and CJK text in Emacs, full-width and half-width character widths often fail to match, leaving tables and columns jagged as shown below. __font-size-beauty__ aligns them cleanly across any environment, monitor, or font combination.
+When you configure separate fonts for Latin (ASCII) and CJK text in Emacs, full-width and half-width character widths often fail to match, leaving tables and columns jagged as shown below. __font-size-beauty__ fits the widths automatically to your fonts, monitor, and scale (see [Requirements](#requirements) for the verified environments and [Limitations](doc/details.md#limitations) for the remaining differences).
 
 ![Before and after](assets/before_after.png)
 
 In many font pairings, twice the width of a Latin character does not equal the width of a CJK character (two half-width characters do not match one full-width character). Fixing this manually requires tuning `face-font-rescale-alist` by trial and error, and because scaling varies by monitor DPI, OS, and environment, maintaining the configuration is tedious.
 
-__font-size-beauty__ automates this. Even when multiple fonts (Latin, CJK, emoji, etc.) are mixed in graphical Emacs, it fits full-width characters and emoji to exactly twice the width of an ASCII character (two cells) and lets you specify text sizes in CSS-like logical pixels.
+__font-size-beauty__ automates this. Even when multiple fonts (Latin, CJK, emoji, etc.) are mixed in graphical Emacs, it fits full-width characters and emoji to twice the width of an ASCII character (two cells) and lets you specify text sizes in CSS-like logical pixels.
 
 For example, when combining Consolas for Latin text with BIZ UDGothic for Japanese without extra configuration, two half-width characters do not match the width of one full-width character, causing tables and indented columns to misalign. This package measures the actually rendered fonts and adjusts widths and sizes automatically across fonts, monitors, and HiDPI scales.
 
 
 ## Quick Start
 
-Place `font-size-beauty.el` in a directory on `load-path` and load it:
+Place `font-size-beauty.el` and `font-size-beauty-diag.el` (used for [diagnostics](#diagnostics)) in the same directory. Write the settings below in `init.el`.
 
 ```elisp
 (add-to-list 'load-path "/path/to/font-size-beauty/")
 (require 'font-size-beauty)
+;; Load the diagnostics when the command runs
+(autoload 'font-size-beauty-diag "font-size-beauty-diag" nil t)
 ```
 
 List candidate font families for each character category (role: `ascii`, `japanese`, `emoji`, or any script name). The first installed font in each list is selected, so one configuration works across all operating systems.
@@ -48,7 +50,12 @@ For full-width characters and ambiguous-width symbols, you can choose between **
 (font-size-beauty-mode 1)
 ```
 
-With this setup, font rendering stays consistent across operating systems and display scales without per-environment branches.
+One configuration gives the same logical text size without per-OS branches. Note two effects:
+
+- Style A also changes character widths in terminal frames of the same Emacs.
+- `font-size-beauty-min-physical-size` draws text larger than `font-size-beauty-size` when it would be lower than the given millimeters on the screen. Leave it out if you do not need it.
+
+If the result is not what you expect, see [Checking and Troubleshooting](#checking-and-troubleshooting).
 
 With `use-package` (built into Emacs 29 and later), specify `:load-path`, set options in `:custom`, and enable the mode in `:config`:
 
@@ -68,7 +75,7 @@ With `use-package` (built into Emacs 29 and later), specify `:load-path`, set op
   (font-size-beauty-mode 1))
 ```
 
-With [leaf.el](https://github.com/conao3/leaf.el), `:custom` sets the variables before the mode is enabled, and `:global-minor-mode` calls `(font-size-beauty-mode 1)` after `:require`:
+With [leaf.el](https://github.com/conao3/leaf.el), set `load-path` first with the `add-to-list` form of the first example. `:custom` sets the variables, then `:global-minor-mode` calls `(font-size-beauty-mode 1)`:
 
 ```elisp
 (leaf font-size-beauty
@@ -103,31 +110,23 @@ The package measures the fonts actually drawn and performs the following adjustm
 
 Re-adjustment runs automatically on:
 
-- Creating a new frame or moving a frame to another monitor.
+- Creating a new frame, moving a frame to another monitor, or changing the monitor setup.
 - Changing fonts via `set-face-attribute`, `set-fontset-font`, `set-frame-font`, themes, or major modes.
 - Emacs recreating frame fonts after window system setting changes.
+- Changing the language environment (`set-language-environment`) or an option.
 
 
-### macOS OS-Level Font Setting
-
-If text in Emacs on macOS looks heavier than in other applications, run the following command in Terminal.app and restart Emacs:
-
-```sh
-defaults write org.gnu.Emacs AppleFontSmoothing -int 0
-```
-
-To revert, run `defaults delete org.gnu.Emacs AppleFontSmoothing`. See [Notes for macOS](#notes-for-macos) for the cause and alternatives.
+If text looks heavier than in other applications on macOS, see [Notes for macOS](#notes-for-macos).
 
 
 ## Requirements
 
-- Emacs 29.1 or later on graphical frames (terminal frames are left untouched).
-- Supports Windows, Linux (X11), Wayland (pgtk), and macOS with no external command dependencies.
+- Emacs 29.1 or later built with GUI support. Only graphical frames are adjusted, so nothing is adjusted in `emacs-nox`; the character widths of Style A reach terminal frames too.
+- Targets Windows, Linux (X11), and macOS with no external command dependencies. Wayland (pgtk) is expected to work but is untested.
 - Verified with diagnostics on real machines:
     - Windows 11 (Emacs 31.1, two monitors at 150% and 125% scaling)
     - Linux X11 (Emacs 31.1, 100% scaling)
     - macOS (Emacs 31.1, built-in Retina and external monitor)
-    - Wayland (pgtk) is untested.
 
 
 ### Notes for macOS
@@ -154,7 +153,7 @@ How full-width characters and ambiguous-width symbols (box drawing, `○`, `★`
 - Style A (match drawing to Japanese-locale column widths): set `font-size-beauty-wide-width` to `t` and `font-size-beauty-cjk-fit` to `'rescale`. Ambiguous-width symbols are drawn two cells wide so `char-width`/`string-width` and visual widths agree (also affects terminal frames).
 - Style B (terminal-emulator look): set `font-size-beauty-wide-width` to `nil` and `font-size-beauty-cjk-fit` to `'pad`. CJK fonts stay at the default font size with only their advance padded to two cells, and box-drawing characters in the default font remain one cell wide and continuous (increases rendering time).
 
-The fourth combination (`font-size-beauty-wide-width` set to `t` with `font-size-beauty-cjk-fit` set to `'pad`) is disallowed because padded box-drawing lines break apart; enabling the mode or running `font-size-beauty-apply` signals a `user-error`.
+The fourth combination (`font-size-beauty-wide-width` set to `t` with `font-size-beauty-cjk-fit` set to `'pad`) is disallowed because padded box-drawing lines break apart; enabling the mode signals a `user-error`, and `font-size-beauty-apply` reports `setup failed` without adjusting.
 
 ```elisp
 ;; Default (same as leaving both options unset)
@@ -172,17 +171,17 @@ The fourth combination (`font-size-beauty-wide-width` set to `t` with `font-size
 
 Measured comparison on Linux (Xvfb, Emacs 29.3) with Liberation Mono (28 px) and IPAGothic (exact ratios and symbol coverage depend on your fonts):
 
-| Aspect                                       | Default                 | Style A                 | Style B                |
-|----------------------------------------------|-------------------------|-------------------------|------------------------|
-| `font-size-beauty-wide-width`                | `nil` (default)         | `t`                     | `nil`                  |
-| `font-size-beauty-cjk-fit`                   | `'rescale` (default)    | `'rescale`              | `'pad`                 |
-| Full-width (kana/kanji) width                | 2 cells                 | 2 cells                 | 2 cells                |
-| Half-width katakana width                    | 1 cell                  | 1 cell                  | 1 cell                 |
-| CJK glyph size                               | Enlarged (34 px, ~1.2x) | Enlarged (34 px, ~1.2x) | Not enlarged (28 px)   |
-| Symbols in default font (○ → ─ │)        | 1 cell (small)          | 2 cells (large)         | 1 cell (small)         |
-| Symbols absent from default (△ □ ★ ① ※) | 2 cells (large)         | 2 cells (large)         | 2 cells (not enlarged) |
-| Box-drawing frame width                      | 1 cell per char         | 2x Default / Style B    | Same as Default        |
-| Rendering time                               | Baseline                | Baseline (unmeasured)   | Higher                 |
+| Aspect                                    | Default                 | Style A                 | Style B                |
+|-------------------------------------------|-------------------------|-------------------------|------------------------|
+| `font-size-beauty-wide-width`             | `nil` (default)         | `t`                     | `nil`                  |
+| `font-size-beauty-cjk-fit`                | `'rescale` (default)    | `'rescale`              | `'pad`                 |
+| Full-width (kana/kanji) width             | 2 cells                 | 2 cells                 | 2 cells                |
+| Half-width katakana width                 | 1 cell                  | 1 cell                  | 1 cell                 |
+| CJK glyph size                            | Enlarged (34 px, ~1.2x) | Enlarged (34 px, ~1.2x) | Not enlarged (28 px)   |
+| Symbols in default font (○ → ─ │ □)  | 1 cell (small)          | 2 cells (large)         | 1 cell (small)         |
+| Symbols absent from default (△ ★ ① ※) | 2 cells (large)         | 2 cells (large)         | 2 cells (not enlarged) |
+| Box-drawing frame width                   | 1 cell per char         | 2x Default / Style B    | Same as Default        |
+| Rendering time                            | Baseline                | Not measured            | Higher                 |
 
 Rule of thumb:
 
@@ -212,12 +211,26 @@ Use `cond` in `init.el` if you vary fonts per OS. Because `:height` converts to 
 
 - `M-x font-size-beauty-apply`: adjust the selected frame and report the result in the echo area.
 - `M-x font-size-beauty-refresh`: clear cached measurements (both in memory and on disk) and re-adjust all frames.
-- `M-x font-size-beauty-mode`: toggle automatic adjustment. Disabling the mode restores hooks, advice, rescale ratios, emoji/pad adjustments, `char-width-table`, frame heights, and the `default` face `:family` set by `font-size-beauty-fonts`.
+- `M-x font-size-beauty-mode`: toggle automatic adjustment. Disabling the mode restores hooks, advice, rescale ratios, emoji/pad adjustments, `char-width-table`, frame heights, and the `default` face `:family` and `:weight` to their earlier state. Fontset assignments (roles other than `ascii`, and ambiguous-width symbols) remain; to clear them, remove the configuration and restart Emacs.
+
+
+### Checking and Troubleshooting
+
+- Check that it is applied: run `M-x font-size-beauty-apply`. A message of the form `font-size-beauty: <ASCII font> + <fitted fonts> height=<value>` means that it was applied. The text after `setup failed` is the error.
+- The font is not the one you named: if `M-: (find-font (font-spec :family "NAME"))` returns `nil`, no font has that name. List the names with `M-: (font-family-list)`.
+- Widths are off, a font was updated, or the font rendering settings changed: run `M-x font-size-beauty-refresh` to measure again.
+- The cause is unclear: run the [diagnostics](#diagnostics).
+
+
+### Updating and Removing
+
+- Update: replace both `.el` files (delete or recompile any `.elc`) and restart Emacs.
+- Remove: delete the configuration in `init.el`, both `.el` files, and the measurement cache (the file of `font-size-beauty-cache-file`, by default `~/.emacs.d/font-size-beauty-cache.eld`), then restart Emacs.
 
 
 ## Customization Options
 
-Options can be changed via `M-x customize-group RET font-size-beauty RET` or `setq` in `init.el`. Changing an option while the mode is active (`setq`, `setopt`, or `customize`) triggers a full re-measurement and re-adjustment after `font-size-beauty-idle-delay` seconds (`let` bindings and buffer-local values are ignored).
+Options can be changed via `M-x customize-group RET font-size-beauty RET` or `setq` in `init.el`. Changing an option while the mode is active (`setq`, `setopt`, or `customize`) triggers a full re-measurement and re-adjustment after `font-size-beauty-idle-delay` seconds (`let` bindings and buffer-local values are ignored). Changing `font-size-beauty-idle-delay`, `font-size-beauty-startup-delay`, or `font-size-beauty-cache-file` triggers no re-adjustment; the new value is used from the next one.
 
 | Option                                      | Default                      | Description                                     |
 |---------------------------------------------|------------------------------|-------------------------------------------------|
@@ -257,14 +270,16 @@ Detailed documentation for each option is in [doc/details.md](doc/details.md):
 
 Run `M-x font-size-beauty-diag` to print the environment, monitors, available fonts, drawn widths, ambiguous-width symbols, active rescale ratios, glyph metrics, font weights, apply timings (startup timeline and per-stage durations), and rendered row widths into the `*font-size-beauty-diag*` buffer in English. No settings are modified.
 
+If the command is not found, run `M-x load-library RET font-size-beauty-diag RET` first.
+
 You can also inspect apply timings programmatically with `(font-size-beauty-timings)` (up to 20 most recent runs), `(font-size-beauty-last-timing)`, `(font-size-beauty-startup-timeline)`, and `(font-size-beauty-startup-applied-p)`.
 
-Attach this buffer when reporting issues. `font-size-beauty-diag.el` is independent of `font-size-beauty.el`; place it in the same directory to compare `emacs -Q` against your configured setup.
+Attach this buffer when reporting issues. Your home directory is shown as `~`; mask user names in paths outside it (the `user-init-file` and `loaded from` lines) first. `font-size-beauty-diag.el` is independent of `font-size-beauty.el`; place it in the same directory to compare `emacs -Q` against your configured setup.
 
 
 ## Tests
 
-Run `make test` (headless) and `make gui-test` (using Xvfb), or invoke the commands directly:
+Run `make test` (headless) and `make gui-test` (using Xvfb), or run the following commands from the top directory of the repository. All of them need an Emacs built with GUI support (for example `emacs-gtk` on Debian and Ubuntu). The headless run skips the tests that need a display.
 
 ```sh
 # Headless tests
@@ -274,7 +289,7 @@ emacs -Q --batch -L . -l test/font-size-beauty-tests.el -f ert-run-tests-batch-a
 bash scripts/run-gui-tests.sh
 ```
 
-Graphical tests use Liberation Mono, IPAGothic, Noto Color Emoji, and WenQuanYi Zen Hei Mono, and skip automatically when those fonts are absent.
+All graphical tests are skipped when Liberation Mono, IPAGothic, or Noto Color Emoji is missing. Some of them also use WenQuanYi Zen Hei Mono, DejaVu Sans Mono, and FreeMono. `run-gui-tests.sh` warns about the number of skipped tests, and fails when no test passed.
 
 
 ## Further Documentation

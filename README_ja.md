@@ -6,11 +6,11 @@
 
 __font-size-beauty__ は、GUI 版 Emacs のフォントと表示の課題を解決する Emacs Lisp パッケージである。
 
-Emacs で英語フォントと日本語フォントを別々に指定しているときに、文字幅が全角と半角で揃わず以下のようにガタガタになるのを __font-size-beauty__ は、どのような環境やモニター・フォントでも良い感じに揃える。
+英語と日本語のフォントを別々に指定すると、全角と半角の幅が合わず、次の図のように表や桁がずれる。__font-size-beauty__ は、フォント・モニタ・拡大率に合わせて、この幅を自動でそろえる（確認済みの環境は[動作環境](#動作環境)、残るずれは[制限事項](doc/details_ja.md#制限)を参照）。
 
 ![before_after](assets/before_after.png)
 
-英語と日本語を別々のフォント指定にするとき、英語のフォント幅の 2 倍は日本語のフォント幅と一緒にならない場合が多い（半角 2 文字分が全角 1 文字の幅と揃わない）。そのため `face-font-rescale-alist` を使用しフォントの大きさや幅などを確認しながらスケーリングを手動で設定する必要があるが、モニターの DPI や OS・環境によって差異が生まれ、設定するだけでも一苦労である。
+英語と日本語を別々のフォント指定にするとき、英語のフォント幅の 2 倍は日本語のフォント幅と一緒にならない場合が多い（半角 2 文字分が全角 1 文字の幅と揃わない）。そのため `face-font-rescale-alist` を使用しフォントの大きさや幅などを確認しながらスケーリングを手動で設定する必要があるが、モニターの DPI や OS・環境によって差異が生まれるため、環境ごとに調整が必要になる。
 
 それを __font-size-beauty__ は解決する。GUI 版 Emacs で複数のフォント（英数字・日本語・絵文字など）が混在しても、全角文字と絵文字を半角の 2 倍の幅（2 セル）にそろえ、文字サイズを CSS の px と同じ意味（論理 px）で指定できる。
 
@@ -19,11 +19,13 @@ Emacs で英語フォントと日本語フォントを別々に指定してい�
 
 ## Quick Start
 
-`font-size-beauty.el` を `load-path` 上のディレクトリに置き、読み込む。
+`font-size-beauty.el` と `font-size-beauty-diag.el`（[診断](#診断)で使う）を同じディレクトリに置く。以下の設定は `init.el` に書く。
 
 ```elisp
-(add-to-list 'load-path "~/.emacs.d/mylisps/")
+(add-to-list 'load-path "/path/to/font-size-beauty/")
 (require 'font-size-beauty)
+;; 診断のコマンドは、実行したときに読み込む
+(autoload 'font-size-beauty-diag "font-size-beauty-diag" nil t)
 ```
 
 文字種（`ascii`・`japanese`・`emoji` や各種スクリプト名）ごとにフォント名の候補リストを配列で指定する。各リストの先頭から探索して最初に存在するフォントが使われるため、1 つの設定で全ての OS に対応できる。
@@ -48,13 +50,18 @@ Emacs で英語フォントと日本語フォントを別々に指定してい�
 (font-size-beauty-mode 1)
 ```
 
-この設定だけで、OS やモニタの拡大率を意識せず、全ての環境で統一されたフォント表示になる。
+OS ごとの分岐を書かずに、同じ論理 px の大きさで表示できる。次の 2 点に注意する。
+
+- 方式 A は、同じ Emacs のターミナルのフレームの文字幅も変える
+- `font-size-beauty-min-physical-size` は、画面上の文字の高さが指定した mm を下回るとき、`font-size-beauty-size` より大きく表示する。不要なら指定しない
+
+期待どおりに表示されない場合は、[確認と対処](#確認と対処)を参照する。
 
 Emacs 29 以降に標準で組み込まれている `use-package` を使う場合は次のように書く。`:load-path` で配置ディレクトリを指定し、`:custom` で各オプションを設定したあと `:config` でモードを有効化する。
 
 ```elisp
 (use-package font-size-beauty
-  :load-path "~/.emacs.d/mylisps/"
+  :load-path "/path/to/font-size-beauty/"
   :custom
   (font-size-beauty-fonts
    '((ascii "Cascadia Code" "Menlo" "DejaVu Sans Mono")
@@ -68,7 +75,7 @@ Emacs 29 以降に標準で組み込まれている `use-package` を使う場�
   (font-size-beauty-mode 1))
 ```
 
-[leaf.el](https://github.com/conao3/leaf.el) を使う場合は次のように書く。`:custom` はモード有効化より前に変数を設定し、`:global-minor-mode` は `:require` の後に `(font-size-beauty-mode 1)` を実行する。
+[leaf.el](https://github.com/conao3/leaf.el) を使う場合は次のように書く。`load-path` は、最初の例の `add-to-list` で先に設定する。`:custom` で変数を設定した後、`:global-minor-mode` が `(font-size-beauty-mode 1)` を実行する。
 
 ```elisp
 (leaf font-size-beauty
@@ -87,7 +94,7 @@ Emacs 29 以降に標準で組み込まれている `use-package` を使う場�
 
 ## 概要
 
-`font-size-beauty-size` に `14` と書けば、OS・モニタ・HiDPI 拡大率（125%・150%・200% など）に依らず、その環境における 14 論理 px（拡大率 100% で 14 px、150% で 21 px）で描画される。
+`font-size-beauty-size` に `14` と書けば、OS・モニタ・HiDPI 拡大率（125%・150%・200% など）に依らず、その環境における 14 論理 px（拡大率 100% で 14 px、150% で 21 px、200% で 28 px）で描画される。
 
 使い方は 2 通りあり、いずれも `font-size-beauty-mode` を有効にして使用する。
 
@@ -97,37 +104,29 @@ Emacs 29 以降に標準で組み込まれている `use-package` を使う場�
 本パッケージは実際に描画されるフォントを測定し、次の調整を行う。
 
 - 全角文字・絵文字のフォント倍率（`face-font-rescale-alist`）を実寸測定で自動決定する
-- 整数ピクセルサイズの制約で 2 セルに 1 px 足りない絵文字の送り幅を、グリフ単位で補正する（ZWJ・肌色・国旗の列を含む）
+- 整数ピクセルサイズの制約で 2 セルから 1〜2 px ずれる絵文字の送り幅を、グリフ単位で補正する（ZWJ・肌色・国旗の列を含む）
 - フレームごとの拡大率に合わせて文字サイズを `:height` として設定する（`font-size-beauty-size` 指定時）
 - 曖昧幅の記号（`○`・`→`・`①` など）を 2 セル幅にそろえる（既定は無効）
 
 以下の契機で自動的に再調整を実行する。
 
-- 新しいフレームの作成、または別モニタへの移動
+- 新しいフレームの作成、別モニタへの移動、モニタの構成の変更
 - `set-face-attribute`・`set-fontset-font`・`set-frame-font`・テーマ・メジャーモードによるフォント変更
 - ウィンドウシステムの設定変更に伴う Emacs 側のフォント再作成
+- 言語環境（`set-language-environment`）とオプションの変更
 
 
-### macOS における OS 側設定について
-
-macOS の Emacs で文字が他のアプリケーションより太く見える場合は、Terminal.app で次を実行して Emacs を再起動する。
-
-```sh
-defaults write org.gnu.Emacs AppleFontSmoothing -int 0
-```
-
-元に戻すときは `defaults delete org.gnu.Emacs AppleFontSmoothing` を実行する。原因やその他の対処法は[macOS での注意](#macos-での注意)を参照する。
+macOS で文字が他のアプリケーションより太く見える場合は、[macOS での注意](#macos-での注意)を参照する。
 
 
 ## 動作環境
 
-- Emacs 29.1 以上（グラフィカルなフレーム専用。ターミナルのフレームでは何もしない）
-- Windows・Linux（X11）・Wayland（pgtk）・macOS に対応し、外部コマンドへの依存はない
+- GUI 対応でビルドした Emacs 29.1 以上。調整の対象はグラフィカルなフレームで、`emacs-nox` では何も調整しない。方式 A の文字幅だけは、ターミナルのフレームにも及ぶ
+- 対象は Windows・Linux（X11）・macOS で、外部コマンドへの依存はない。Wayland（pgtk）は、動作を想定するが未確認である
 - 診断を取得して実機確認済みの環境:
     - Windows 11（Emacs 31.1、2 モニタ、拡大率 150% と 125%）
     - Linux X11（Emacs 31.1、拡大率 100%）
     - macOS（Emacs 31.1、内蔵と外付けの 2 モニタ）
-    - Wayland は未確認である
 
 
 ### macOS での注意
@@ -154,7 +153,7 @@ macOS の Emacs では、特に暗い背景（背景が文字より暗いテー�
 - 方式 A（日本語環境の文字幅に描画をそろえる）: `font-size-beauty-wide-width` を `t`、`font-size-beauty-cjk-fit` を `'rescale` にする。曖昧幅の記号も 2 セルで描画し、`char-width`・`string-width` の計算幅と見た目を一致させる（ターミナルのフレームにも影響する）
 - 方式 B（端末エミュレータと同じ見た目にする）: `font-size-beauty-wide-width` を `nil`、`font-size-beauty-cjk-fit` を `'pad` にする。全角フォントは拡大せず送り幅だけを 2 セルにし、デフォルトフォントにある罫線は 1 セルのまま連続させる（描画の処理時間が増える）
 
-残る 1 通り（`font-size-beauty-wide-width` を `t`、`font-size-beauty-cjk-fit` を `'pad`）は罫線が途切れるため使用できず、モード有効化および `font-size-beauty-apply` が `user-error` で拒否する。
+残る 1 通り（`font-size-beauty-wide-width` を `t`、`font-size-beauty-cjk-fit` を `'pad`）は罫線が途切れるため使用できない。モードの有効化は `user-error` になり、`font-size-beauty-apply` は `setup failed` と表示して調整しない。
 
 ```elisp
 ;; 既定（両オプションを未設定にした場合と同じ）
@@ -179,10 +178,10 @@ Linux（Xvfb、Emacs 29.3）でデフォルトフォントを Liberation Mono（
 | 全角文字（かな・漢字）の幅                     | 2 セル                   | 2 セル                   | 2 セル               |
 | 半角カナの幅                                   | 1 セル                   | 1 セル                   | 1 セル               |
 | 全角文字の字形                                 | 拡大（34 px・約 1.2 倍） | 拡大（34 px・約 1.2 倍） | 拡大しない（28 px）  |
-| デフォルトフォントにある記号（○ → ─ │）    | 1 セル（小さい）         | 2 セル（大きい）         | 1 セル（小さい）     |
-| デフォルトフォントにない記号（△ □ ★ ① ※） | 2 セル（大きい）         | 2 セル（大きい）         | 2 セル（拡大しない） |
+| デフォルトフォントにある記号（○ → ─ │ □） | 1 セル（小さい）         | 2 セル（大きい）         | 1 セル（小さい）     |
+| デフォルトフォントにない記号（△ ★ ① ※）    | 2 セル（大きい）         | 2 セル（大きい）         | 2 セル（拡大しない） |
 | 罫線で作った枠の幅                             | 1 セルの並び             | 既定・方式 B の 2 倍     | 既定と同じ           |
-| 描画の処理時間                                 | 基準                     | 基準（未測定）           | 増える               |
+| 描画の処理時間                                 | 基準                     | 未測定                   | 増える               |
 
 選び方の目安:
 
@@ -212,12 +211,26 @@ OS ごとにフォントを変える場合は `init.el` 内で `cond` を使っ�
 
 - `M-x font-size-beauty-apply`: 選択中のフレームに調整を実行し、結果をエコー領域に表示する
 - `M-x font-size-beauty-refresh`: メモリおよびディスク上の測定キャッシュを破棄して、全フレームを再調整する
-- `M-x font-size-beauty-mode`: 調整の有効・無効を切り替える。無効にするとフック・advice・倍率・絵文字補正・文字幅テーブル・フレーム高さ・`font-size-beauty-fonts` で変更したデフォルトフェイスの `:family` を有効化前の状態に戻す
+- `M-x font-size-beauty-mode`: 調整の有効・無効を切り替える。無効にするとフック・advice・倍率・絵文字補正・文字幅テーブル・フレーム高さ・`font-size-beauty-fonts` で変更したデフォルトフェイスの `:family`・`:weight` を有効化前の状態に戻す。フォントセットの設定（`ascii` 以外の役割と曖昧幅の記号）は戻らないため、完全に戻すには、設定を消して Emacs を再起動する
+
+
+### 確認と対処
+
+- 適用の確認: `M-x font-size-beauty-apply` を実行する。エコー領域に `font-size-beauty: <英字フォント> + <対象フォント> height=<値>` と表示されれば、適用されている。`setup failed` に続く文は、エラーの内容である
+- 指定したフォントにならない: `M-: (find-font (font-spec :family "フォント名"))` が `nil` なら、その名前のフォントはない。名前の一覧は `M-: (font-family-list)` で得る
+- 幅がずれる、フォントを更新した、フォントの描画の設定を変えた: `M-x font-size-beauty-refresh` を実行して測り直す
+- 原因が分からない: [診断](#診断)を実行する
+
+
+### 更新と削除
+
+- 更新: 2 つの `.el` を置き換え（`.elc` があれば削除するか、コンパイルし直す）、Emacs を再起動する
+- 削除: `init.el` の設定、2 つの `.el`、測定キャッシュ（`font-size-beauty-cache-file` のファイル。既定では `~/.emacs.d/font-size-beauty-cache.eld`）を消し、Emacs を再起動する
 
 
 ## 設定項目
 
-設定は `M-x customize-group RET font-size-beauty RET` または `init.el` の `setq` で変更できる。モード有効化後に値が変わった場合（`setq`・`setopt`・`customize`）、`font-size-beauty-idle-delay` 秒後に測定をやり直して全フレームを再調整する（`let` 束縛とバッファローカルな値は対象外）。
+設定は `M-x customize-group RET font-size-beauty RET` または `init.el` の `setq` で変更できる。モード有効化後に値が変わった場合（`setq`・`setopt`・`customize`）、`font-size-beauty-idle-delay` 秒後に測定をやり直して全フレームを再調整する（`let` 束縛とバッファローカルな値は対象外）。`font-size-beauty-idle-delay`・`font-size-beauty-startup-delay`・`font-size-beauty-cache-file` の変更では再調整せず、次回の調整から使う。
 
 | オプション                                  | 既定                         | 内容                                           |
 |---------------------------------------------|------------------------------|------------------------------------------------|
@@ -257,14 +270,16 @@ OS ごとにフォントを変える場合は `init.el` 内で `cond` を使っ�
 
 `M-x font-size-beauty-diag` を実行すると、環境・モニタ・フォントの実在・実際の表示幅・曖昧幅記号・倍率適用状況・グリフ寸法・フォントウェイト・適用時間（起動タイムラインと段階ごとの所要時間）・行幅を英語でバッファ `*font-size-beauty-diag*` に出力する。設定は一切変更しない。
 
-適用時間と起動タイムラインは Lisp からも参照できる（`(font-size-beauty-timings)`・`(font-size-beauty-last-timing)`・`(font-size-beauty-startup-timeline)`・`(font-size-beauty-startup-applied-p)`）。
+コマンドが見つからない場合は、`M-x load-library RET font-size-beauty-diag RET` を先に実行する。
 
-不具合を報告する際は、このバッファの内容を添付する。`font-size-beauty-diag.el` は `font-size-beauty.el` から独立したライブラリであり、同じディレクトリに置いて `emacs -Q` で単体読み込みすれば、無設定状態との比較にも使える。
+適用時間と起動タイムラインは Lisp からも参照できる（直近の最大 20 件の `(font-size-beauty-timings)`・`(font-size-beauty-last-timing)`・`(font-size-beauty-startup-timeline)`・`(font-size-beauty-startup-applied-p)`）。
+
+不具合を報告する際は、このバッファの内容を添付する。ホームディレクトリは `~` と表示する。ホームディレクトリの外のパス（`user-init-file` と `loaded from` の行）にユーザ名などが含まれる場合は、伏せてから添付する。`font-size-beauty-diag.el` は `font-size-beauty.el` から独立したライブラリであり、同じディレクトリに置いて `emacs -Q` で単体読み込みすれば、無設定状態との比較にも使える。
 
 
 ## テスト
 
-`make test`（画面不要）と `make gui-test`（Xvfb 使用）で実行できる。直接コマンドで実行する場合は次のとおりである。
+`make test`（画面不要）と `make gui-test`（Xvfb 使用）で実行できる。直接コマンドで実行する場合は、リポジトリの最上位のディレクトリで、次のコマンドを実行する。どちらにも GUI 対応でビルドした Emacs（Debian・Ubuntu では `emacs-gtk` など）を使う。画面なしの実行では、画面が必要なテストをスキップする。
 
 ```sh
 # 画面が不要なテスト
@@ -274,7 +289,7 @@ emacs -Q --batch -L . -l test/font-size-beauty-tests.el -f ert-run-tests-batch-a
 bash scripts/run-gui-tests.sh
 ```
 
-画面が必要なテストは Liberation Mono・IPAGothic・Noto Color Emoji・WenQuanYi Zen Hei Mono を使用し、存在しない環境では自動的にスキップする。
+画面が必要なテストは、Liberation Mono・IPAGothic・Noto Color Emoji のどれかがない環境では、全てスキップする。一部のテストは、WenQuanYi Zen Hei Mono・DejaVu Sans Mono・FreeMono も使う。`run-gui-tests.sh` は、スキップの件数を警告として表示し、成功したテストが 1 件もなければ失敗とする。
 
 
 ## 詳細ドキュメント
