@@ -239,14 +239,14 @@ Emacs はフォントサイズを pt 単位（`:height` は 1/10 pt）で指定�
 
 ### 絵文字の送り幅の補正
 
-`font-size-beauty-emoji-adjust` が `t` のとき、整数ピクセルサイズでは 2 セルからずれる絵文字の送り幅を、グリフ単位で 2 セルに広げる、または狭める。`font-size-beauty-emoji-adjust-limit` で補正量の上限（px）を指定する。
+`font-size-beauty-emoji-adjust` が `t` のとき、整数ピクセルサイズでは 2 セルからずれる絵文字の送り幅を、グリフ単位で 2 セルに広げる、または狭める。`font-size-beauty-emoji-adjust-limit` で補正量の上限（px）を指定する。補正は単独の絵文字の送り幅から求めるため、単独の絵文字より狭い ZWJ の列・肌色の絵文字は、その幅のままになり、フォントに字形がない国旗は広げられない（[Windows での注意](../README_ja.md#windows-での注意)を参照）。
 
 
 ### 曖昧幅の記号
 
 `font-size-beauty-wide-width` を有効にすると、曖昧幅の記号（`○`・`→`・`①` など）を 2 セル幅にする。`char-width-table` と `use-default-font-for-symbols` を変更するためターミナルのフレームにも影響し、無効化すると元に戻る。オプションを `nil` に戻すと、次の調整で、記号のフォントも元に戻る。`font-size-beauty-cjk-fit` が `pad` のときは使用できない（`user-error`）。
 
-- `font-size-beauty-symbol-fallback-families`: メインフォントにない記号を描画するフォント候補（`font-size-beauty-wide-width` 有効時に使用）
+- `font-size-beauty-symbol-fallback-families`: メインフォントにない記号を描画するフォント候補（`font-size-beauty-wide-width` 有効時に使用）。Windows では、四分割ブロック U+2596〜U+259F のために `"Segoe UI Symbol"` を加える（[Windows での注意](../README_ja.md#windows-での注意)を参照）
 - `font-size-beauty-extra-wide-ranges`: 2 セル幅にする文字範囲の追加分
 
 

@@ -104,7 +104,7 @@ Emacs 29 以降に標準で組み込まれている `use-package` を使う場�
 本パッケージは実際に描画されるフォントを測定し、次の調整を行う。
 
 - 全角文字・絵文字のフォント倍率（`face-font-rescale-alist`）を実寸測定で自動決定する
-- 整数ピクセルサイズの制約で 2 セルから 1〜2 px ずれる絵文字の送り幅を、グリフ単位で補正する（ZWJ・肌色・国旗の列を含む）
+- 整数ピクセルサイズの制約で 2 セルから 1〜2 px ずれる絵文字の送り幅を、グリフ単位で補正する（ZWJ・肌色・国旗の列を含む。限界は、[Windows での注意](#windows-での注意)を参照）
 - フレームごとの拡大率に合わせて文字サイズを `:height` として設定する（`font-size-beauty-size` 指定時）
 - 曖昧幅の記号（`○`・`→`・`①` など）を 2 セル幅にそろえる（既定は無効）
 
@@ -127,6 +127,20 @@ macOS で文字が他のアプリケーションより太く見える場合は�
     - Windows 11（Emacs 31.1、2 モニタ、拡大率 150% と 125%）
     - Linux X11（Emacs 31.1、拡大率 100%）
     - macOS（Emacs 31.1、内蔵と外付けの 2 モニタ）
+
+
+### Windows での注意
+
+次の内容は、Windows 10.0.26300・Emacs 31.1（日本語ロケール、拡大率 150%、Segoe UI Emoji・MS Gothic・NSimSun）でテストを実行して得たものである。
+
+- 国旗の絵文字: Segoe UI Emoji には国旗の字形がなく、Windows は 2 文字の地域指示記号を描画する（幅は約 0.6 セル）。絵文字の補正では、2 セルに広げられない
+- ZWJ の列と肌色の絵文字: 一部のサイズ（拡大率 150% でセルが 14 px のとき）で、単独の絵文字は 2 セルに合うが、列は 1 px 狭くなる。補正は単独の絵文字の送り幅から求めるため、この 1 px は残る
+- 曖昧幅の記号（`font-size-beauty-wide-width`）: 四分割ブロック `▖▗▘▙▚▛▜▝▞▟`（U+2596〜U+259F）は MS Gothic にも NSimSun にもなく、Windows は約 1.5 セル幅で描画する。フォールバックに `Segoe UI Symbol` を加えると、2 セル幅になる
+
+```elisp
+(setq font-size-beauty-wide-width t
+      font-size-beauty-symbol-fallback-families '("Segoe UI Symbol"))
+```
 
 
 ### macOS での注意

@@ -104,7 +104,7 @@ There are two ways to use the package, both with `font-size-beauty-mode` enabled
 The package measures the fonts actually drawn and performs the following adjustments:
 
 - Determines rescale ratios (`face-font-rescale-alist`) for CJK and emoji fonts from real-size measurements.
-- Corrects the glyph advance of emoji that miss two cells by 1–2 pixels due to integer pixel sizes (including ZWJ sequences, skin tones, and flags).
+- Corrects the glyph advance of emoji that miss two cells by 1–2 pixels due to integer pixel sizes (including ZWJ sequences, skin tones, and flags; see [Notes for Windows](#notes-for-windows) for the limits).
 - Sets the `default` face `:height` per frame to match each display's scale (when `font-size-beauty-size` is set).
 - Optionally makes East Asian Ambiguous symbols (`○`, `→`, `①`, etc.) two cells wide (off by default).
 
@@ -127,6 +127,20 @@ If text looks heavier than in other applications on macOS, see [Notes for macOS]
     - Windows 11 (Emacs 31.1, two monitors at 150% and 125% scaling)
     - Linux X11 (Emacs 31.1, 100% scaling)
     - macOS (Emacs 31.1, built-in Retina and external monitor)
+
+
+### Notes for Windows
+
+These notes come from running the tests on Windows 10.0.26300 with Emacs 31.1 (Japanese locale, 150% scaling, Segoe UI Emoji, MS Gothic, NSimSun).
+
+- Flag emoji: Segoe UI Emoji has no flag glyphs, so Windows draws the two regional-indicator letters (about 0.6 cells wide). The emoji correction cannot widen them.
+- ZWJ sequences and skin tones: at some sizes (a cell of 14 px at 150% scaling) these glyphs are 1 pixel narrower than two cells while the single emoji fit exactly. The correction takes its advance from the single emoji, so this pixel stays.
+- Ambiguous-width symbols (`font-size-beauty-wide-width`): the quadrant blocks `▖▗▘▙▚▛▜▝▞▟` (U+2596 to U+259F) are not in MS Gothic or NSimSun, and Windows draws them about 1.5 cells wide. Add `Segoe UI Symbol` as a fallback and they become two cells wide:
+
+```elisp
+(setq font-size-beauty-wide-width t
+      font-size-beauty-symbol-fallback-families '("Segoe UI Symbol"))
+```
 
 
 ### Notes for macOS

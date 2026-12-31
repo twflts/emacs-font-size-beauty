@@ -237,14 +237,14 @@ Caveats for `pad`:
 
 ### Emoji Advance Correction
 
-When `font-size-beauty-emoji-adjust` is `t`, emoji that miss two cells at an integer pixel size have their advance widened or narrowed to two cells per glyph. `font-size-beauty-emoji-adjust-limit` sets the maximum correction in pixels.
+When `font-size-beauty-emoji-adjust` is `t`, emoji that miss two cells at an integer pixel size have their advance widened or narrowed to two cells per glyph. `font-size-beauty-emoji-adjust-limit` sets the maximum correction in pixels. The correction takes its advance from the single emoji, so a ZWJ sequence or a skin tone that is narrower than the single emoji keeps its width, and a flag without a glyph in the font cannot be widened (see [Notes for Windows](../README.md#notes-for-windows)).
 
 
 ### Ambiguous-Width Symbols
 
 Setting `font-size-beauty-wide-width` to `t` makes ambiguous-width symbols (`○`, `→`, `①`, etc.) two cells wide. Because it modifies `char-width-table` and `use-default-font-for-symbols`, it also affects terminal frames in the same Emacs process; disabling the mode restores both. When you set the option back to `nil`, the next adjustment also restores the fonts of the symbols. Cannot be used with `font-size-beauty-cjk-fit` set to `'pad` (`user-error`).
 
-- `font-size-beauty-symbol-fallback-families`: candidate fallback font families for symbols missing from the main CJK font (used when `font-size-beauty-wide-width` is enabled).
+- `font-size-beauty-symbol-fallback-families`: candidate fallback font families for symbols missing from the main CJK font (used when `font-size-beauty-wide-width` is enabled). On Windows, add `"Segoe UI Symbol"` for the quadrant blocks U+2596 to U+259F (see [Notes for Windows](../README.md#notes-for-windows)).
 - `font-size-beauty-extra-wide-ranges`: additional character ranges treated as two cells wide.
 
 
