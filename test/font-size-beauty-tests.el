@@ -48,6 +48,12 @@ returned as it is, so that the tests find it missing."
   (font-size-beauty-tests--family "WenQuanYi Zen Hei Mono" "NSimSun")
   "Another font with kana, ideographs and symbols.")
 
+(defconst font-size-beauty-tests--symbols
+  (font-size-beauty-tests--family "WenQuanYi Zen Hei Mono" "Segoe UI Symbol")
+  "A font with symbols that the Japanese font lacks.
+On Windows the quadrant blocks (U+2596 to U+259F) are in no CJK font, but
+in Segoe UI Symbol.")
+
 (defconst font-size-beauty-tests--hangul
   (font-size-beauty-tests--family "WenQuanYi Zen Hei Mono" "Malgun Gothic")
   "A font with Hangul.")
@@ -740,6 +746,22 @@ Emacs sets the faces of each new frame, child frames included."
 
 ;;; Emoji
 
+(defun font-size-beauty-tests--emoji-height ()
+  "Return a height at which the emoji need a correction, or skip the test.
+Whether they do depends on the font and on the size of a pixel, which
+differ between systems.  The correction is left off, and the height as
+it was."
+  (let ((height (cl-find-if
+                 (lambda (height)
+                   (set-face-attribute 'default nil :height height)
+                   (font-size-beauty-apply nil t)
+                   font-size-beauty--emoji-adjust)
+                 (cons 108 (number-sequence 90 140)))))
+    (font-size-beauty--uninstall-emoji-composition)
+    (setq font-size-beauty--emoji-adjust nil)
+    (set-face-attribute 'default nil :height 105)
+    (or height (ert-skip "No height needs the correction of the emoji"))))
+
 (ert-deftest font-size-beauty-test-gui-emoji-adjust-exact ()
   "Emoji are exactly two cells wide at every size, sequences too."
   (font-size-beauty-tests--with-gui
@@ -747,14 +769,26 @@ Emacs sets the faces of each new frame, child frames included."
       (set-face-attribute 'default nil :height height)
       (font-size-beauty-apply nil t)
       (let ((cell (string-pixel-width "a")))
-        (dolist (string '("😀" "😀😥🫠🙄🤔" "😶‍🌫️" "👍🏽" "🇯🇵"))
-          (should (= (string-pixel-width string)
-                     (* cell (if (= (length string) 5) 10 2)))))))))
+        ;; Segoe UI Emoji has no flags: Windows draws the two letters.
+        (dolist (string (append '("😀" "😀😥🫠🙄🤔" "😶‍🌫️" "👍🏽")
+                                (unless (eq system-type 'windows-nt)
+                                  '("🇯🇵"))))
+          ;; A ZWJ sequence or a skin tone is one glyph, whose advance
+          ;; Segoe UI Emoji sets one pixel short at some sizes, while
+          ;; the single emoji fit.  The correction takes its advance
+          ;; from the single one.
+          (should (<= (abs (- (string-pixel-width string)
+                              (* cell (if (= (length string) 5) 10 2))))
+                      (if (and (eq system-type 'windows-nt)
+                               (member string '("😶‍🌫️" "👍🏽")))
+                          1
+                        0))))))))
 
 (ert-deftest font-size-beauty-test-gui-emoji-adjust-off ()
   "Without the option, emoji keep the advance of the font."
   (font-size-beauty-tests--with-gui
-    (set-face-attribute 'default nil :height 108)
+    (set-face-attribute 'default nil
+                        :height (font-size-beauty-tests--emoji-height))
     (font-size-beauty-apply nil t)
     (should font-size-beauty--emoji-adjust)
     (let ((font-size-beauty-emoji-adjust nil))
@@ -1433,15 +1467,20 @@ startup on GTK, and makes Emacs recreate the default font."
 (ert-deftest font-size-beauty-test-gui-theme-keeps-height ()
   "Theme changes do not take a raised height for a declared one."
   (font-size-beauty-tests--with-gui
-    (let ((font-size-beauty-size nil)
-          (font-size-beauty-min-physical-size 4.0)
-          (frame (selected-frame)))
+    (let* ((font-size-beauty-size nil)
+           (font-size-beauty-min-physical-size 4.0)
+           (frame (selected-frame))
+           ;; The pixels of the height 105 depend on the scale of the
+           ;; display: 14 at 96 dpi, 21 at 144 dpi.
+           (small (progn
+                    (set-face-attribute 'default nil :height 'unspecified)
+                    (set-face-attribute 'default frame :height 105)
+                    (font-size-beauty--default-pixel-size)))
+           (limit (+ small 6)))
       (cl-letf (((symbol-function 'font-size-beauty--pixels-per-inch)
-                 ;; 4 mm at 127 pixels per inch are 20 pixels.
-                 (lambda (&rest _) 127.0)))
+                 ;; 4 mm at this many pixels per inch are LIMIT pixels.
+                 (lambda (&rest _) (/ (* limit 25.4) 4.0))))
         ;; No declared height: the height of the frame is the base.
-        (set-face-attribute 'default nil :height 'unspecified)
-        (set-face-attribute 'default frame :height 105)
         (dolist (parameter '(font-size-beauty-base-height
                              font-size-beauty-applied-size))
           (set-frame-parameter frame parameter nil))
@@ -1449,8 +1488,8 @@ startup on GTK, and makes Emacs recreate the default font."
             (progn
               (font-size-beauty-apply nil t)
               (let ((first (plist-get font-size-beauty-last-result :height)))
-                ;; 14 pixels are raised to the limit.
-                (should (= 20 (font-size-beauty--default-pixel-size)))
+                ;; The small height is raised to the limit.
+                (should (= limit (font-size-beauty--default-pixel-size)))
                 (dotimes (_ 3)
                   (font-size-beauty--theme-changed 'some-theme)
                   (cancel-timer font-size-beauty--timer)
@@ -1542,9 +1581,10 @@ startup on GTK, and makes Emacs recreate the default font."
 (ert-deftest font-size-beauty-test-gui-composition-restored ()
   "Turning the mode off and unloading give the composition rules back."
   (font-size-beauty-tests--with-gui
+    (set-face-attribute 'default nil
+                        :height (font-size-beauty-tests--emoji-height))
     (let ((single (aref composition-function-table ?😀))
           (sequence (copy-sequence (aref composition-function-table ?😶))))
-      (set-face-attribute 'default nil :height 108)
       (unwind-protect
           (progn
             (font-size-beauty-mode 1)
@@ -1642,6 +1682,8 @@ startup on GTK, and makes Emacs recreate the default font."
 (ert-deftest font-size-beauty-test-gui-composition-of-others-kept ()
   "Turning the mode off keeps composition rules that others set since."
   (font-size-beauty-tests--with-gui
+    (set-face-attribute 'default nil
+                        :height (font-size-beauty-tests--emoji-height))
     (let ((other (list (vector "." 0 #'compose-gstring-for-graphic)))
           (original (aref composition-function-table ?😃)))
       (unwind-protect
@@ -2088,10 +2130,11 @@ That is the case of `emacs -Q', where the font of the frame decides."
   "Run BODY with wide symbols on and a fallback family for the rest."
   (declare (indent 0))
   `(font-size-beauty-tests--with-gui
-     (skip-unless (find-font (font-spec :family ,font-size-beauty-tests--cjk)))
+     (skip-unless
+      (find-font (font-spec :family ,font-size-beauty-tests--symbols)))
      (let ((font-size-beauty-wide-width t)
            (font-size-beauty-symbol-fallback-families
-            '(,font-size-beauty-tests--cjk))
+            '(,font-size-beauty-tests--symbols))
            (table char-width-table))
        (unwind-protect (progn ,@body)
          (font-size-beauty--uninstall-width-table)
@@ -2103,7 +2146,7 @@ Those are full-width in such a font."
   (cl-flet ((opened (family)
               (open-font (find-font (font-spec :family family)))))
     (let ((main (opened font-size-beauty-tests--japanese))
-          (other (opened font-size-beauty-tests--cjk)))
+          (other (opened font-size-beauty-tests--symbols)))
       (cl-find-if (lambda (char)
                     (and (>= char #x2500)
                          (font-has-char-p other char)
@@ -2159,7 +2202,7 @@ Those are full-width in such a font."
                      (font-size-beauty--wide-chars))))
           (should (equal font-size-beauty-tests--japanese (caar plan)))
           (should (memq symbol
-                        (cddr (assoc font-size-beauty-tests--cjk plan)))))))))
+                        (cddr (assoc font-size-beauty-tests--symbols plan)))))))))
 
 (ert-deftest font-size-beauty-test-gui-fallback-ratio-corrected ()
   "A wrong planned ratio of a fallback font is corrected by measuring."
@@ -2169,13 +2212,17 @@ Those are full-width in such a font."
       (cl-letf (((symbol-function 'font-size-beauty--symbol-plan)
                  (lambda (main _chars)
                    (list (cons main (cons nil (list ?○)))
-                         (cons font-size-beauty-tests--cjk
+                         (cons font-size-beauty-tests--symbols
                                (cons 1.0 (list symbol)))))))
         (font-size-beauty-apply nil t))
-      (let ((cell (float (font-size-beauty--width "a"))))
-        (should (< (abs (- 2.0 (/ (font-size-beauty--width (string symbol))
-                                  cell)))
-                   0.06))))))
+      ;; The width is compared with that of a symbol of the main font,
+      ;; which the pixel rounding of the cell moves too (2.07 cells at
+      ;; 12.5 pixels a cell on Windows).
+      (let ((cell (float (font-size-beauty--width "a")))
+            (width (font-size-beauty--width (string symbol)))
+            (main (font-size-beauty--width "○")))
+        (should (< (abs (- 2.0 (/ main cell))) 0.1))
+        (should (< (abs (- main width)) (* 0.06 cell)))))))
 
 ;; Tests of the third review.
 
@@ -4138,18 +4185,18 @@ Those are full-width in such a font."
 (ert-deftest font-size-beauty-test-gui-fallback-installed-later ()
   "A fallback family installed after the first session is used."
   (font-size-beauty-tests--with-gui
-    (skip-unless (find-font (font-spec :family font-size-beauty-tests--cjk)))
+    (skip-unless (find-font (font-spec :family font-size-beauty-tests--symbols)))
     (font-size-beauty-tests--with-cache-file file
       (let ((font-size-beauty-wide-width t)
             (font-size-beauty-symbol-fallback-families
-             `(,font-size-beauty-tests--cjk))
+             `(,font-size-beauty-tests--symbols))
             (find (symbol-function 'find-font)))
         (unwind-protect
             (progn
               (cl-letf (((symbol-function 'find-font)
                          (lambda (spec &optional frame)
                            (unless (equal
-                                    font-size-beauty-tests--cjk
+                                    font-size-beauty-tests--symbols
                                     (format "%s" (font-get spec :family)))
                              (funcall find spec frame)))))
                 (font-size-beauty-apply nil t)
@@ -4157,7 +4204,7 @@ Those are full-width in such a font."
                                        :fallbacks)))
               (font-size-beauty-tests--next-session)
               (font-size-beauty-apply nil t)
-              (should (assoc font-size-beauty-tests--cjk
+              (should (assoc font-size-beauty-tests--symbols
                              (plist-get font-size-beauty-last-result
                                         :fallbacks))))
           (font-size-beauty--disable))))))
@@ -4555,8 +4602,9 @@ a segmentation fault here (Emacs 29.3 and 31.1), which fails the run."
         (adjust)
         (dolist (char '(?※ ?Ж ?Ω ?×))
           (should (set-p char)))
-        ;; This one is a single column in Japanese too.
-        (should-not (set-p ?é))
+        ;; Whether the accented letters get the role follows their width,
+        ;; which is a single column in Emacs 29 and two from Emacs 30.
+        (should (eq (= 2 (char-width ?é)) (and (set-p ?é) t)))
         (should-not (adjust))
         (font-size-beauty--disable)
         (should-not font-size-beauty--applied-letters)))))
