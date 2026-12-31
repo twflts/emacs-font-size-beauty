@@ -4482,6 +4482,183 @@ a segmentation fault here (Emacs 29.3 and 31.1), which fails the run."
               (should (= 1.0 (font-size-beauty-tests--ratio "한")))))
         (font-size-beauty--disable)))))
 
+;;; Fonts and languages of Windows 11 (graphical frame)
+
+;; The fonts are those that every Windows 11 has, not the optional ones:
+;; https://learn.microsoft.com/typography/fonts/windows_11_font_list
+;; The page of each font there lists its scripts ("Script Tags").
+
+(defun font-size-beauty-tests--check-font (role text family cells language)
+  "Check TEXT with FAMILY in ROLE, next to Japanese and emoji.
+Each character of TEXT must be CELLS cells wide.  If CELLS is nil, the
+font is proportional: both ways to fit must leave TEXT as it is.
+LANGUAGE is the language environment."
+  (let (;; The fontset of a frame is kept for each font and size, with what
+        ;; the earlier tests set in it.  No other test uses this size.
+        (font-size-beauty-size 17)
+        (font-size-beauty-probe-strings
+         (append '("あ" "😀") (and (eql cells 2) (list (substring text 0 1)))))
+        (font-size-beauty-fonts
+         `((,role ,family)
+           ,@(unless (eq role 'japanese)
+               `((japanese ,font-size-beauty-tests--japanese)))
+           (emoji ,font-size-beauty-tests--emoji)))
+        (chars (string-to-list text))
+        (startup-language current-language-environment)
+        widths)
+    (cl-flet ((check-cells (string count)
+                (ert-info (string :prefix "Text: ")
+                  (should (= count (string-width string)))
+                  ;; A font has whole pixels only.
+                  (should (<= (abs (- (string-pixel-width string)
+                                      (* count (string-pixel-width "a"))))
+                              1)))))
+      (unwind-protect
+          (progn
+            (set-language-environment language)
+            (when (eq role 'ascii)
+              ;; The earlier tests can have given the letters another font.
+              (set-fontset-font t '(#x80 . #x4ff) (font-spec :family family)))
+            (dolist (font-size-beauty-cjk-fit '(rescale pad))
+              (ert-info ((format "%s" font-size-beauty-cjk-fit) :prefix "Fit: ")
+                (font-size-beauty-apply nil t)
+                (should-not font-size-beauty--last-error)
+                (should (equal family
+                               (alist-get role
+                                          (plist-get
+                                           font-size-beauty-last-result
+                                           :fonts))))
+                (should (equal chars (font-size-beauty--drawn-with
+                                      family chars)))
+                (dolist (string '("あ" "ア" "😀"))
+                  (check-cells string 2))
+                (when cells
+                  (dolist (char chars)
+                    (check-cells (string char) cells)))
+                (push (string-pixel-width text) widths)))
+            (should (or cells (apply #'= widths))))
+        (set-language-environment startup-language)
+        (font-size-beauty--disable)))))
+
+;; The names make them run last: the fonts stay in the default fontset.
+(defmacro font-size-beauty-tests--define-font-tests (&rest rows)
+  "Define a test for each of ROWS.
+A row is (ROLE TEXT UNIX WINDOWS &optional CELLS LANGUAGE).  UNIX and
+WINDOWS are families, for `font-size-beauty-tests--family'; the others
+are for `font-size-beauty-tests--check-font'.  LANGUAGE is English by
+default."
+  (declare (indent 0))
+  `(progn
+     ,@(mapcar
+        (pcase-lambda (`(,role ,text ,unix ,windows ,cells ,language))
+          `(ert-deftest
+               ,(intern
+                 (concat "font-size-beauty-test-zlast-font-"
+                         (downcase
+                          (string-replace
+                           " " "-"
+                           (string-join
+                            (delq nil (list (symbol-name role) windows
+                                            language))
+                            "-")))))
+               ()
+             ,(format "The role `%s' works with %s." role windows)
+             (let ((family (font-size-beauty-tests--family ,unix ,windows)))
+               (skip-unless (find-font (font-spec :family family)))
+               (font-size-beauty-tests--with-gui
+                 (font-size-beauty-tests--check-font
+                  ',role ,text family ,cells ,(or language "English"))))))
+        rows)))
+
+(font-size-beauty-tests--define-font-tests
+  ;; Europe and the Middle East
+  (arabic "العربية" "Noto Sans Arabic" "Segoe UI")
+  (armenian "Հայերեն" "Noto Sans Armenian" "Segoe UI")
+  (coptic "ⲙⲉⲧ" "Noto Sans Coptic" "Segoe UI Symbol")
+  (cyrillic "Русский" "Noto Sans Mono" "Segoe UI")
+  (georgian "ქართული" "Noto Sans Georgian" "Segoe UI")
+  (gothic "𐌲𐌿𐍄" "Noto Sans Gothic" "Segoe UI Historic")
+  (greek "Ελληνικά" "Noto Sans Mono" "Segoe UI")
+  (hebrew "עברית" "Noto Sans Hebrew" "Segoe UI")
+  (ogham "ᚑᚌᚐᚋ" "Noto Sans Ogham" "Segoe UI Historic")
+  (runic "ᚱᚢᚾᚨ" "Noto Sans Runic" "Segoe UI Historic")
+  (syriac "ܣܘܪܝܝܐ" "Noto Sans Syriac" "Segoe UI Historic")
+  ;; Africa and the Americas
+  (adlam "𞤆𞤵𞤤𞤢𞤪" "Noto Sans Adlam" "Ebrima")
+  (bamum "ꚠꚡꚢ" "Noto Sans Bamum" "Ebrima")
+  (ethiopic "አማርኛ" "Noto Sans Ethiopic" "Ebrima")
+  (nko "ߒߞߏ" "Noto Sans NKo" "Ebrima")
+  (osmanya "𐒈𐒝𐒑𐒛" "Noto Sans Osmanya" "Ebrima")
+  (tifinagh "ⵜⴰⵎⴰⵣⵉⵖⵜ" "Noto Sans Tifinagh" "Ebrima")
+  (vai "ꕙꔤ" "Noto Sans Vai" "Ebrima")
+  (canadian-aboriginal "ᐃᓄᒃᑎᑐᑦ" "Noto Sans Canadian Aboriginal" "Gadugi")
+  (cherokee "ᏣᎳᎩ" "Noto Sans Cherokee" "Gadugi")
+  ;; South Asia
+  (bengali "বাংলা" "Noto Sans Bengali" "Nirmala UI")
+  (chakma "𑄌𑄋𑄴𑄟𑄳𑄦" "Noto Sans Chakma" "Nirmala UI")
+  (devanagari "हिन्दी" "Noto Sans Devanagari" "Nirmala UI")
+  (gujarati "ગુજરાતી" "Noto Sans Gujarati" "Nirmala UI")
+  (gurmukhi "ਪੰਜਾਬੀ" "Noto Sans Gurmukhi" "Nirmala UI")
+  (kannada "ಕನ್ನಡ" "Noto Sans Kannada" "Nirmala UI")
+  (malayalam "മലയാളം" "Noto Sans Malayalam" "Nirmala UI")
+  (meetei-mayek "ꯃꯩꯇꯩ" "Noto Sans Meetei Mayek" "Nirmala UI")
+  (ol-chiki "ᱥᱟᱱᱛᱟᱲᱤ" "Noto Sans Ol Chiki" "Nirmala UI")
+  (oriya "ଓଡ଼ିଆ" "Noto Sans Oriya" "Nirmala UI")
+  (sinhala "සිංහල" "Noto Sans Sinhala" "Nirmala UI")
+  (sora-sompeng "𑃐𑃑𑃒" "Noto Sans Sora Sompeng" "Nirmala UI")
+  (tamil "தமிழ்" "Noto Sans Tamil" "Nirmala UI")
+  (telugu "తెలుగు" "Noto Sans Telugu" "Nirmala UI")
+  (thaana "ދިވެހި" "Noto Sans Thaana" "MV Boli")
+  ;; Central and Southeast Asia
+  (buginese "ᨅᨔᨕᨘᨁᨗ" "Noto Sans Buginese" "Leelawadee UI")
+  (burmese "မြန်မာ" "Noto Sans Myanmar" "Myanmar Text")
+  (javanese "ꦗꦮ" "Noto Sans Javanese" "Javanese Text")
+  (khmer "ភាសាខ្មែរ" "Noto Sans Khmer" "Leelawadee UI")
+  (lao "ພາສາລາວ" "Noto Sans Lao" "Leelawadee UI")
+  (lisu "ꓡꓲꓢꓴ" "Noto Sans Lisu" "Segoe UI")
+  (mongolian "ᠮᠣᠩᠭᠣᠯ" "Noto Sans Mongolian" "Mongolian Baiti")
+  (tai-lue "ᦺᦑᦟᦹᧉ" "Noto Sans New Tai Lue" "Microsoft New Tai Lue")
+  (phags-pa "ꡏꡡꡃ" "Noto Sans PhagsPa" "Microsoft PhagsPa")
+  (tai-le "ᥖᥭᥰ" "Noto Sans Tai Le" "Microsoft Tai Le")
+  (thai "ภาษาไทย" "Noto Sans Thai" "Leelawadee UI")
+  (tibetan "བོད་སྐད་" "Noto Serif Tibetan" "Microsoft Himalaya")
+  ;; Noto Sans Yi is half as wide as its size, too narrow to be widened to
+  ;; the two columns that Emacs counts.
+  (yi "ꆈꌠꉙ" "Noto Sans Yi" "Microsoft Yi Baiti")
+  ;; East Asia
+  (bopomofo "ㄅㄆㄇ" "Noto Sans CJK TC" "Microsoft JhengHei" 2)
+  (han "简体汉字" "AR PL UMing CN" "NSimSun" 2)
+  (han "简体汉字" "WenQuanYi Zen Hei Mono" "Microsoft YaHei" 2)
+  (han "繁體漢字" "Noto Sans CJK TC" "Microsoft JhengHei" 2)
+  (han "𠀀𠀋" "HanaMinB" "MingLiU-ExtB" 2)
+  (han "𠀀𠀋" "HanaMinB" "SimSun-ExtB" 2)
+  (hangul "한국어" "WenQuanYi Zen Hei Mono" "Malgun Gothic" 2)
+  (japanese "漢字かなカナ" "IPAGothic" "MS Gothic" 2)
+  (japanese "漢字かなカナ" "Noto Sans CJK JP" "Yu Gothic" 2)
+  ;; Letters of the default font
+  (ascii "ŁódźРусскийΕλλην" "Cascadia Code" "Cascadia Code" 1)
+  (ascii "ŁódźРусскийΕλλην" "Cascadia Mono" "Cascadia Mono" 1)
+  (ascii "ŁódźРусскийΕλλην" "DejaVu Sans Mono" "Consolas" 1)
+  (ascii "ŁódźРусскийΕλλην" "Liberation Mono" "Courier New" 1)
+  (ascii "ŁódźРусскийΕλλην" "FreeMono" "Lucida Console" 1)
+  ;; Language environments, which change widths and the order of the fonts
+  (hangul "한국어" "WenQuanYi Zen Hei Mono" "Malgun Gothic" 2 "Arabic")
+  (hangul "한국어" "WenQuanYi Zen Hei Mono" "Malgun Gothic" 2 "Chinese-BIG5")
+  (hangul "한국어" "WenQuanYi Zen Hei Mono" "Malgun Gothic" 2 "Chinese-GB18030")
+  (hangul "한국어" "WenQuanYi Zen Hei Mono" "Malgun Gothic" 2 "Devanagari")
+  (hangul "한국어" "WenQuanYi Zen Hei Mono" "Malgun Gothic" 2 "Ethiopic")
+  (hangul "한국어" "WenQuanYi Zen Hei Mono" "Malgun Gothic" 2 "Georgian")
+  (hangul "한국어" "WenQuanYi Zen Hei Mono" "Malgun Gothic" 2 "Greek")
+  (hangul "한국어" "WenQuanYi Zen Hei Mono" "Malgun Gothic" 2 "Hebrew")
+  (hangul "한국어" "WenQuanYi Zen Hei Mono" "Malgun Gothic" 2 "Japanese")
+  (hangul "한국어" "WenQuanYi Zen Hei Mono" "Malgun Gothic" 2 "Korean")
+  (hangul "한국어" "WenQuanYi Zen Hei Mono" "Malgun Gothic" 2 "Lao")
+  (hangul "한국어" "WenQuanYi Zen Hei Mono" "Malgun Gothic" 2 "Russian")
+  (hangul "한국어" "WenQuanYi Zen Hei Mono" "Malgun Gothic" 2 "Thai")
+  (hangul "한국어" "WenQuanYi Zen Hei Mono" "Malgun Gothic" 2 "Tibetan")
+  (hangul "한국어" "WenQuanYi Zen Hei Mono" "Malgun Gothic" 2 "Turkish")
+  (hangul "한국어" "WenQuanYi Zen Hei Mono" "Malgun Gothic" 2 "Vietnamese"))
+
 ;;; The measurement of the startup (scripts/measure-apply-timings.el)
 
 (defvar fsb-measure--cache-path)

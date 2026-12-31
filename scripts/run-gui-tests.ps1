@@ -4,9 +4,10 @@
 
 .DESCRIPTION
     The counterpart of run-gui-tests.sh.  The tests use only fonts of the base
-    installation of Windows 10 and 11: Courier New, Consolas, MS Gothic, NSimSun,
-    Malgun Gothic and Segoe UI Emoji.  An Emacs window opens while they run; leave
-    it alone, because the tests measure what it shows.
+    installation of Windows 11, so none has to be installed.  Windows 10 lacks
+    Cascadia Code and Cascadia Mono; their tests are skipped there.  An Emacs
+    window opens while the tests run; leave it alone, because they measure what
+    it shows.
 
     `HOME' is an empty temporary directory during the run, so your configuration
     is neither read nor changed.  The exit code is 1 when a test fails or none
