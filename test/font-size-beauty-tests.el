@@ -2864,6 +2864,52 @@ Those are full-width in such a font."
 
 ;; Tests of the weight that does not stay.
 
+(ert-deftest font-size-beauty-test-drawn-with-same-name-other-symbol ()
+  "Families of the same name are the same family, whatever the symbol."
+  (let ((entity-name (make-symbol "ＭＳ ゴシック"))
+        (font-name (make-symbol "ＭＳ ゴシック"))
+        (other-name (make-symbol "NSimSun")))
+    ;; Windows gives the entity and the opened font two symbols.
+    (should-not (eq entity-name font-name))
+    (should-not (equal entity-name font-name))
+    (cl-letf (((symbol-function 'find-font) (lambda (&rest _) 'entity))
+              ((symbol-function 'font-size-beauty--font-at)
+               (lambda (string) (and (equal string "a") 'font)))
+              ((symbol-function 'font-get)
+               (lambda (object _property)
+                 (if (eq object 'entity) entity-name font-name))))
+      (should (equal '(?a) (font-size-beauty--drawn-with "x" '(?a ?b))))
+      (setq font-name other-name)
+      (should-not (font-size-beauty--drawn-with "x" '(?a ?b))))))
+
+(ert-deftest font-size-beauty-test-weight-lost-p-near-weight ()
+  "A font of the nearest weight is no lost weight, whatever the system."
+  (let ((frame (selected-frame))
+        (asked 'light)
+        (face 'regular)
+        found)
+    (cl-letf (((symbol-function 'font-size-beauty--ascii-family)
+               (lambda (&rest _) "Family"))
+              ((symbol-function 'font-size-beauty--weight-of)
+               (lambda (&rest _) asked))
+              ((symbol-function 'face-attribute)
+               (lambda (&rest _) face))
+              ((symbol-function 'find-font)
+               (lambda (&rest _) found)))
+      (set-frame-parameter frame 'font-size-beauty-weight-retries nil)
+      (unwind-protect
+          (progn
+            ;; No font of the weight: nothing to ask for again.
+            (setq found nil)
+            (should-not (font-size-beauty--weight-lost-p frame))
+            ;; The system found the nearest weight, which the face has.
+            (setq found (font-spec :family "Family" :weight 'regular))
+            (should-not (font-size-beauty--weight-lost-p frame))
+            ;; A font of the weight exists, and the face lacks it.
+            (setq found (font-spec :family "Family" :weight 'light))
+            (should (font-size-beauty--weight-lost-p frame)))
+        (set-frame-parameter frame 'font-size-beauty-weight-retries nil)))))
+
 (ert-deftest font-size-beauty-test-gui-weight-lost-is-tried-again ()
   "A weight that did not stay is asked for again, three times at most."
   (font-size-beauty-tests--with-gui

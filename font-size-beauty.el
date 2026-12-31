@@ -1227,7 +1227,11 @@ another font."
          (cl-remove-if-not
           (lambda (c)
             (let ((font (font-size-beauty--font-at (string c))))
-              (and font (equal (font-get font :family) wanted))))
+              ;; The names are compared as strings: on Windows the entity
+              ;; and the opened font of a family with a localized name
+              ;; (MS Gothic) hold two symbols of the same name, which
+              ;; `equal' tells apart.
+              (and font (string= (font-get font :family) wanted))))
           chars))))
 
 (defun font-size-beauty--draws-p (family chars)
@@ -1494,8 +1498,8 @@ weight back to the font that is drawn, when the weight does not stay.")
 (defun font-size-beauty--weight-lost-p (frame)
   "Return non-nil if the weight asked for did not stay on FRAME.
 That is when the face of FRAME has another weight than the one asked for
-and the family has a font of it (a family without one gives the nearest
-font, and its weight is not lost).  It is counted for the frame, so
+and the family has a font of it.  A family without one gives the nearest
+font, or none: its weight is not lost.  It is counted for the frame, so
 that three failures in a row are given up, with a message."
   (let* ((family (font-size-beauty--ascii-family frame))
          (weight (font-size-beauty--weight-of 'ascii family))
@@ -1505,7 +1509,14 @@ that three failures in a row are given up, with a message."
      ((or (null weight)
           (font-size-beauty--weight-equal-p
            weight (face-attribute 'default :weight frame))
-          (not (find-font (font-spec :family family :weight weight) frame)))
+          ;; On Windows `find-font' returns the nearest weight of a family
+          ;; that lacks the one asked for, and that is what the face has.
+          (let ((found (find-font (font-spec :family family :weight weight)
+                                  frame)))
+            (or (null found)
+                (font-size-beauty--weight-equal-p
+                 (font-get found :weight)
+                 (face-attribute 'default :weight frame)))))
       (set-frame-parameter frame 'font-size-beauty-weight-retries 0)
       nil)
      ((< retries 2)
