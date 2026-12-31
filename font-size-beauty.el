@@ -371,6 +371,10 @@ The symbol `unset' means that this library has not changed it.")
 (defvar font-size-beauty--cache-dirty nil
   "Non-nil when `font-size-beauty--cache' has unsaved persistent entries.")
 
+(defvar font-size-beauty--remeasured nil
+  "Keys of the fitted ratios that were measured again in this session.
+See `font-size-beauty--drop-stale-ratios'.")
+
 (defvar font-size-beauty--rescale-keys nil
   "Keys this library has put into `face-font-rescale-alist'.")
 
@@ -673,6 +677,28 @@ Mark `font-size-beauty--cache-dirty' if KEY is persistent and VALUE changed."
       (setq font-size-beauty--cache-dirty t)))
   value)
 
+(defun font-size-beauty--cache-entry-p (entry)
+  "Return non-nil if ENTRY, read from the cache file, can be used.
+ENTRY is (KEY . VALUE).  The value is used without another check, so one
+of the wrong type would break the fonts of every later session."
+  (pcase entry
+    (`((height . ,_) . ,value) (natnump value))
+    (`((,(or 'ratio 'fit 'pad) . ,_) . ,value)
+     (and (numberp value) (< 0 value 10)))
+    (`((symbols . ,_) . ,value)
+     (and (consp value) (proper-list-p value)
+          (cl-every (lambda (font)
+                      (and (proper-list-p font) (stringp (car font))
+                           (or (null (nth 1 font)) (numberp (nth 1 font)))
+                           (cl-every #'characterp (cddr font))))
+                    value)))
+    (`((width-ranges . ,_) . ,value)
+     (and (proper-list-p value)
+          (cl-every (lambda (range)
+                      (and (consp range) (characterp (car range))
+                           (characterp (cdr range))))
+                    value)))))
+
 (defun font-size-beauty--load-disk-cache ()
   "Load persistent cache entries from `font-size-beauty-cache-file' once.
 Ignores missing, unreadable, corrupted, or mismatched-environment files."
@@ -696,9 +722,7 @@ Ignores missing, unreadable, corrupted, or mismatched-environment files."
                      (eq (plist-get data :system) system-type)
                      (eq (plist-get data :window-system) (window-system)))
             (dolist (pair (plist-get data :entries))
-              (when (and (consp pair)
-                         (memq (car-safe (car pair))
-                               font-size-beauty--persistent-cache-keys)
+              (when (and (font-size-beauty--cache-entry-p pair)
                          (eq (gethash (car pair) font-size-beauty--cache
                                       'font-size-beauty--miss)
                              'font-size-beauty--miss))
@@ -706,20 +730,23 @@ Ignores missing, unreadable, corrupted, or mismatched-environment files."
 
 (defun font-size-beauty--save-disk-cache ()
   "Save persistent entries of `font-size-beauty--cache' when modified.
-Does nothing if `font-size-beauty-cache-file' is nil or unchanged."
+Does nothing if `font-size-beauty-cache-file' is nil or unchanged.
+Beyond `font-size-beauty--max-disk-cache-entries' the oldest entries are
+left out, or the measurements of this session would never be saved."
   (when (and font-size-beauty--cache-dirty
              (stringp font-size-beauty-cache-file)
              (not (string-empty-p font-size-beauty-cache-file)))
     (setq font-size-beauty--cache-dirty nil)
-    (let (entries
-          (count 0))
+    (let (entries)
       (maphash (lambda (k v)
-                 (when (and (< count font-size-beauty--max-disk-cache-entries)
-                            (memq (car-safe k)
-                                  font-size-beauty--persistent-cache-keys))
-                   (push (cons k v) entries)
-                   (setq count (1+ count))))
+                 (when (memq (car-safe k)
+                             font-size-beauty--persistent-cache-keys)
+                   (push (cons k v) entries)))
                font-size-beauty--cache)
+      ;; `maphash' goes from the oldest to the newest; the file keeps that
+      ;; order, so that the next session can tell them apart too.
+      (setq entries (nreverse
+                     (take font-size-beauty--max-disk-cache-entries entries)))
       (ignore-errors
         (let* ((file (expand-file-name font-size-beauty-cache-file))
                (dir (file-name-directory file))
@@ -2141,6 +2168,53 @@ family appears once."
                 targets))))
     (nreverse targets)))
 
+(defun font-size-beauty--cached-ratio (ascii target base cell)
+  "Return the ratio stored for TARGET at this size, or nil to measure it.
+ASCII, BASE and CELL are the family name of the default font, its pixel
+size and the width of a cell.  A ratio fitted under `rescale' stays in
+the cache file, but `pad' must not take it for a font that it widens."
+  (if (and (font-size-beauty--pad-candidate-p target)
+           (let ((estimate (gethash (font-size-beauty--estimate-key
+                                     ascii target)
+                                    font-size-beauty--cache)))
+             (or (null estimate)
+                 (font-size-beauty--pad-fits-p target estimate))))
+      (gethash (font-size-beauty--pad-key target base cell)
+               font-size-beauty--cache)
+    (gethash (font-size-beauty--fit-key
+              (car target) (nth 2 target) base cell
+              (and font-size-beauty-emoji-adjust (nth 3 target)))
+             font-size-beauty--cache)))
+
+(defun font-size-beauty--drop-stale-ratios (ascii targets errors)
+  "Forget the cached ratios that no longer give two cells.
+ASCII, TARGETS and ERRORS are as in `font-size-beauty--rescale'.  A ratio
+from the cache file is wrong after an update of the font or a change of
+the font rendering, which the keys do not show.  A font can also have no
+ratio within `font-size-beauty-cell-tolerance', so each one is measured
+again only once in a session.  Return non-nil if a ratio was dropped."
+  (let ((base (font-size-beauty--default-pixel-size))
+        (cell (string-pixel-width "a"))
+        dropped)
+    (dolist (target targets dropped)
+      (let ((key (font-size-beauty--fit-key
+                  (car target) (nth 2 target) base cell
+                  (and font-size-beauty-emoji-adjust (nth 3 target)))))
+        (when (and (> (abs (or (cdr (assoc (car target) errors)) 0))
+                      font-size-beauty-cell-tolerance)
+                   (not (member key font-size-beauty--remeasured)))
+          (push key font-size-beauty--remeasured)
+          (remhash key font-size-beauty--cache)
+          (remhash (font-size-beauty--estimate-key ascii target)
+                   font-size-beauty--cache)
+          (setq dropped t))))))
+
+(defun font-size-beauty--estimate-key (ascii target)
+  "Return the cache key of the ratio of TARGET estimated at a large size.
+ASCII is the family name of the default font."
+  (list 'ratio ascii (car target) (nth 2 target)
+        (face-attribute 'default :weight)))
+
 (defun font-size-beauty--rescale (ascii targets)
   "Make the glyphs of TARGETS two cells wide.
 ASCII is the family name of the default font and TARGETS comes from
@@ -2149,20 +2223,10 @@ ratios are cached.  Return an alist of (FAMILY . RELATIVE-ERROR)
 measured after rescaling."
   (let* ((base (font-size-beauty--default-pixel-size))
          (cell (string-pixel-width "a"))
-         (weight (face-attribute 'default :weight))
-         ;; Ratios already fitted for this size, as stored by
-         ;; `font-size-beauty--fit-ratio'.
+         ;; Ratios already fitted for this size.
          (fitted (mapcar (lambda (target)
-                           (or (and (font-size-beauty--pad-candidate-p
-                                     target)
-                                    (gethash (font-size-beauty--pad-key
-                                              target base cell)
-                                             font-size-beauty--cache))
-                               (gethash (font-size-beauty--fit-key
-                                         (car target) (nth 2 target) base cell
-                                         (and font-size-beauty-emoji-adjust
-                                              (nth 3 target)))
-                                        font-size-beauty--cache)))
+                           (font-size-beauty--cached-ratio
+                            ascii target base cell))
                          targets))
          errors)
     (font-size-beauty--clear-own-ratios)
@@ -2188,7 +2252,7 @@ measured after rescaling."
       ;; Measure without the ratios of an earlier run.
       (font-size-beauty--refresh)
       (cl-flet ((estimate-key (target)
-                  (list 'ratio ascii (car target) (nth 2 target) weight)))
+                  (font-size-beauty--estimate-key ascii target)))
         (unless (cl-every (lambda (target)
                             (gethash (estimate-key target)
                                      font-size-beauty--cache))
@@ -2254,7 +2318,10 @@ measured after rescaling."
             (setq width (max width (* 2 cell))))
           (push (cons (car target) (- (/ width (* 2.0 cell)) 1.0))
                 errors))))
-    errors))
+    (if (and (cl-every #'identity fitted)
+             (font-size-beauty--drop-stale-ratios ascii targets errors))
+        (font-size-beauty--rescale ascii targets)
+      errors)))
 
 ;;; Wide symbols
 
@@ -2341,6 +2408,14 @@ Uses a single `font-get-glyphs' call without opening any new font."
             (setq i (1+ i)))
           (cons t (nreverse covered)))))))
 
+(defun font-size-beauty--symbol-fallbacks (main)
+  "Return the installed fallback families of the symbols, without MAIN.
+They come from `font-size-beauty-symbol-fallback-families'."
+  (cl-remove-if-not (lambda (family)
+                      (and (not (equal family main))
+                           (find-font (font-spec :family family))))
+                    font-size-beauty-symbol-fallback-families))
+
 (defun font-size-beauty--symbol-plan (main chars)
   "Plan the fonts of the symbols CHARS on the selected frame.
 MAIN is the family of the font that draws the first probe string.
@@ -2349,20 +2424,15 @@ FAMILY, and the `face-font-rescale-alist' ratio that makes its glyphs
 two cells wide.  The first element is MAIN with the ratio nil (it is
 fitted with the probe strings); it also takes the characters that no
 family draws two cells wide, which then fall back as usual.  The others
-come from `font-size-beauty-symbol-fallback-families'.  When no fallback
-family is configured and installed, skip scanning CHARS and assign them
-directly to MAIN.  Otherwise, MAIN coverage is checked in one
-`font-get-glyphs' call on its already realized probe font when
-available, and remaining glyphs are measured by drawing them through the
-fontset, with `use-default-font-for-symbols' off, without opening fonts
-in Lisp: `clear-font-cache' closes such fonts behind the back of Lisp,
-which has crashed Emacs."
-  (let ((fallbacks
-         (cl-remove-if-not
-          (lambda (family)
-            (and (not (equal family main))
-                 (find-font (font-spec :family family))))
-          font-size-beauty-symbol-fallback-families)))
+come from `font-size-beauty--symbol-fallbacks'.  When there is none, skip
+scanning CHARS and assign them directly to MAIN.  Otherwise, MAIN
+coverage is checked in one `font-get-glyphs' call on its already
+realized probe font when available, and remaining glyphs are measured
+by drawing them through the fontset, with
+`use-default-font-for-symbols' off, without opening fonts in Lisp:
+`clear-font-cache' closes such fonts behind the back of Lisp, which has
+crashed Emacs."
+  (let ((fallbacks (font-size-beauty--symbol-fallbacks main)))
     (if (null fallbacks)
         (list (cons main (cons nil chars)))
       (let* ((use-default-font-for-symbols nil)
@@ -2511,9 +2581,10 @@ draws the first probe string.  Return the fallback fonts used, as
   (setq-default use-default-font-for-symbols nil)
   (let* ((chars (font-size-beauty--wide-chars))
          ;; The characters belong to the key: a change of the ranges
-         ;; plans again.
+         ;; plans again.  So do the installed families: a fallback font
+         ;; installed later must not meet the plan made without it.
          (key (list 'symbols ascii main
-                    font-size-beauty-symbol-fallback-families
+                    (font-size-beauty--symbol-fallbacks main)
                     font-size-beauty-extra-wide-ranges))
          (plan (or (gethash key font-size-beauty--cache)
                    (font-size-beauty--cache-put
@@ -2790,6 +2861,7 @@ frame parameter `font-size-beauty-result' and in
   (interactive)
   (clrhash font-size-beauty--cache)
   (font-size-beauty--delete-disk-cache)
+  (setq font-size-beauty--remeasured nil)
   (setq font-size-beauty--width-table-key nil)
   (let ((font-size-beauty--current-reason 'refresh))
     (dolist (frame (font-size-beauty--frames))
@@ -2930,7 +3002,9 @@ is a buffer-local value (WHERE is non-nil).  Changing
   (when (and (eq operation 'set) (null where))
     (cond
      ((eq symbol 'font-size-beauty-cache-file)
-      (setq font-size-beauty--cache-loaded-file nil))
+      ;; The measurements of this session are not in the new file yet.
+      (setq font-size-beauty--cache-loaded-file nil
+            font-size-beauty--cache-dirty t))
      ((not (memq symbol '(font-size-beauty-idle-delay
                           font-size-beauty-startup-delay)))
       (setq font-size-beauty--options-changed t)

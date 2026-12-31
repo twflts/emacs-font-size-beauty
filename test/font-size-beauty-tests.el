@@ -3535,6 +3535,7 @@ That is the case of `emacs -Q', where the font of the frame decides."
   ;; Changing startup-delay or cache-file does not invalidate cache or reschedule.
   (let ((font-size-beauty--options-changed nil)
         (font-size-beauty--cache-loaded-file "/tmp/old.eld")
+        (font-size-beauty--cache-dirty nil)
         (scheduled nil))
     (cl-letf (((symbol-function 'font-size-beauty--schedule)
                (lambda (&rest _) (setq scheduled t))))
@@ -3547,7 +3548,9 @@ That is the case of `emacs -Q', where the font of the frame decides."
        'font-size-beauty-cache-file "/tmp/new.eld" 'set nil)
       (should-not font-size-beauty--options-changed)
       (should-not scheduled)
-      (should-not font-size-beauty--cache-loaded-file)))
+      (should-not font-size-beauty--cache-loaded-file)
+      ;; The new file gets what this session measured.
+      (should font-size-beauty--cache-dirty)))
   ;; Option validation in `--check-options'.
   (let ((font-size-beauty-startup-delay nil)
         (font-size-beauty-cache-file nil))
@@ -3563,6 +3566,178 @@ That is the case of `emacs -Q', where the font of the frame decides."
     (should-error (font-size-beauty--check-options) :type 'user-error))
   (let ((font-size-beauty-cache-file 123))
     (should-error (font-size-beauty--check-options) :type 'user-error)))
+
+(ert-deftest font-size-beauty-test-cache-entry-types ()
+  "An entry of the cache file with a value of the wrong type is ignored."
+  (dolist (entry '(((height "M" regular 16 nil) . 120)
+                   ((ratio "M" "JP" "あ" regular) . 1.2)
+                   ((fit "JP" "あ" 16 8 nil regular) . 1)
+                   ((pad "JP" "あ" 16 8 regular) . 1.0)
+                   ((symbols "M" "JP" nil nil) . (("JP" nil 9733) ("X" 1.5)))
+                   ((width-ranges k) . nil)
+                   ((width-ranges k) . ((#x2580 . #x259f)))))
+    (should (font-size-beauty--cache-entry-p entry)))
+  (dolist (entry '(nil x (height . 1) ((unknown) . 1)
+                   ((height) . 1.5) ((height) . -1)
+                   ((ratio) . "x") ((fit) . nil) ((pad) . 0) ((fit) . -1)
+                   ((fit) . 10)
+                   ((symbols) . nil) ((symbols) . ("JP"))
+                   ((symbols) . ((JP nil 9733))) ((symbols) . (("JP" "x")))
+                   ((symbols) . (("JP" nil "x"))) ((symbols) . (("JP" . 1)))
+                   ((symbols) . (("JP") . 1))
+                   ((width-ranges) . 1) ((width-ranges) . (1))
+                   ((width-ranges) . (("a" . 1))) ((width-ranges) . ((1 . "a")))
+                   ((width-ranges) . ((1 . 2) . 3))))
+    (should-not (font-size-beauty--cache-entry-p entry))))
+
+(defmacro font-size-beauty-tests--with-cache-file (file &rest body)
+  "Run BODY with an empty cache that is saved in FILE, a new file."
+  (declare (indent 1))
+  `(let* ((directory (make-temp-file "fsb-cache-test-" t))
+          (,file (expand-file-name "cache.eld" directory))
+          (font-size-beauty-cache-file ,file)
+          (font-size-beauty--cache (make-hash-table :test #'equal))
+          (font-size-beauty--cache-loaded-file nil)
+          (font-size-beauty--cache-dirty nil)
+          (font-size-beauty--remeasured nil))
+     (unwind-protect
+         (progn ,@body)
+       (delete-directory directory t))))
+
+(defun font-size-beauty-tests--next-session ()
+  "Forget what a new Emacs does not know; the cache file stays."
+  (clrhash font-size-beauty--cache)
+  (setq font-size-beauty--cache-loaded-file nil
+        font-size-beauty--remeasured nil))
+
+(ert-deftest font-size-beauty-test-disk-cache-keeps-the-newest ()
+  "A full cache file drops the oldest entries, in later sessions too."
+  (font-size-beauty-tests--with-cache-file file
+    (let ((font-size-beauty--max-disk-cache-entries 3))
+      (dotimes (i 5)
+        (font-size-beauty--cache-put (list 'ratio i) 1.0))
+      (dolist (expected '((2 3 4) (3 4 5)))
+        (font-size-beauty--save-disk-cache)
+        (font-size-beauty-tests--next-session)
+        (font-size-beauty--load-disk-cache)
+        (let (found)
+          (maphash (lambda (key _) (push (cadr key) found))
+                   font-size-beauty--cache)
+          (should (equal expected (nreverse found))))
+        (font-size-beauty--cache-put (list 'ratio 5) 1.0)))))
+
+(ert-deftest font-size-beauty-test-gui-stale-ratio-measured-again ()
+  "A ratio of the cache file that gives no two cells is measured again."
+  (font-size-beauty-tests--with-gui
+    (font-size-beauty-tests--with-cache-file file
+      (unwind-protect
+          (cl-flet ((ratios (kinds)
+                      (let (ratios)
+                        (maphash (lambda (key ratio)
+                                   (when (memq (car key) kinds)
+                                     (push (cons key ratio) ratios)))
+                                 font-size-beauty--cache)
+                        ratios)))
+            (font-size-beauty-apply nil t)
+            (should (= 1.0 (font-size-beauty-tests--ratio "あ")))
+            (let ((good (ratios '(ratio fit))))
+              (should good)
+              ;; Another version of the fonts had other widths.
+              (dolist (entry good)
+                (font-size-beauty--cache-put (car entry) (* 0.8 (cdr entry))))
+              (font-size-beauty--save-disk-cache)
+              (font-size-beauty-tests--next-session)
+              (font-size-beauty-apply nil t)
+              (should (= 1.0 (font-size-beauty-tests--ratio "あ")))
+              (should (cl-subsetp good (ratios '(ratio fit)) :test #'equal)))
+            ;; A font that has no better ratio is measured only once more.
+            (let ((font-size-beauty-cell-tolerance -1)
+                  (count (length (ratios '(fit))))
+                  (measured 0))
+              (cl-letf* ((put (symbol-function 'font-size-beauty--cache-put))
+                         ((symbol-function 'font-size-beauty--cache-put)
+                          (lambda (key value)
+                            (when (eq (car key) 'fit)
+                              (setq measured (1+ measured)))
+                            (funcall put key value))))
+                (cl-letf (((symbol-function 'font-size-beauty--check-options)
+                           #'ignore))
+                  ;; What this run itself measured is not measured twice.
+                  (font-size-beauty-tests--next-session)
+                  (font-size-beauty--delete-disk-cache)
+                  (font-size-beauty-apply nil t)
+                  (should (= measured count))
+                  (font-size-beauty-apply nil t)
+                  (should (= measured (* 2 count)))
+                  (font-size-beauty-apply nil t)
+                  (should (= measured (* 2 count)))))))
+        (font-size-beauty--disable)))))
+
+(ert-deftest font-size-beauty-test-cached-ratio-under-pad ()
+  "`pad' takes a fitted ratio only for a font that it does not widen."
+  (let* ((font-size-beauty--cache (make-hash-table :test #'equal))
+         (font-size-beauty-cjk-fit 'pad)
+         (target '("JP" nil "あ" nil))
+         (cached (lambda ()
+                   (font-size-beauty--cached-ratio "Mono" target 16 10))))
+    (font-size-beauty--cache-put
+     (font-size-beauty--fit-key "JP" "あ" 16 10 nil) 1.25)
+    ;; Without an estimate it is not known which way the font is fitted.
+    (should-not (funcall cached))
+    (dolist (case '((1.25 nil) (1.0 nil) (0.9 1.25) (2.0 1.25)))
+      (font-size-beauty--cache-put
+       (font-size-beauty--estimate-key "Mono" target) (nth 0 case))
+      (should (equal (nth 1 case) (funcall cached))))
+    (let ((font-size-beauty-cjk-fit 'rescale))
+      (should (equal 1.25 (funcall cached))))
+    (font-size-beauty--cache-put
+     (font-size-beauty--estimate-key "Mono" target) 1.25)
+    (font-size-beauty--cache-put
+     (font-size-beauty--pad-key target 16 10) 1.0)
+    (should (equal 1.0 (funcall cached)))))
+
+(ert-deftest font-size-beauty-test-gui-pad-after-a-rescale-session ()
+  "`pad' does not take the ratios that a `rescale' session saved."
+  (font-size-beauty-tests--with-gui
+    (font-size-beauty-tests--with-cache-file file
+      (let ((sizes nil))
+        (unwind-protect
+            (dolist (font-size-beauty-cjk-fit '(rescale pad pad rescale))
+              (font-size-beauty-tests--next-session)
+              (font-size-beauty-apply nil t)
+              (push (font-get (font-size-beauty--font-at "あ") :size) sizes))
+          (font-size-beauty--disable))
+        (setq sizes (nreverse sizes))
+        (let ((base (font-size-beauty--default-pixel-size)))
+          (should (equal (cdr sizes) (list base base (car sizes))))
+          (should (> (car sizes) base)))))))
+
+(ert-deftest font-size-beauty-test-gui-fallback-installed-later ()
+  "A fallback family installed after the first session is used."
+  (font-size-beauty-tests--with-gui
+    (skip-unless (find-font (font-spec :family "WenQuanYi Zen Hei Mono")))
+    (font-size-beauty-tests--with-cache-file file
+      (let ((font-size-beauty-wide-width t)
+            (font-size-beauty-symbol-fallback-families
+             '("WenQuanYi Zen Hei Mono"))
+            (find (symbol-function 'find-font)))
+        (unwind-protect
+            (progn
+              (cl-letf (((symbol-function 'find-font)
+                         (lambda (spec &optional frame)
+                           (unless (string-match-p
+                                    "WenQuanYi"
+                                    (format "%s" (font-get spec :family)))
+                             (funcall find spec frame)))))
+                (font-size-beauty-apply nil t)
+                (should-not (plist-get font-size-beauty-last-result
+                                       :fallbacks)))
+              (font-size-beauty-tests--next-session)
+              (font-size-beauty-apply nil t)
+              (should (assoc "WenQuanYi Zen Hei Mono"
+                             (plist-get font-size-beauty-last-result
+                                        :fallbacks))))
+          (font-size-beauty--disable))))))
 
 (ert-deftest font-size-beauty-test-disk-cache-roundtrip-and-validation ()
   "Persistent cache round-trips valid entries and rejects stale or corrupt files."
