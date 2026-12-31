@@ -295,6 +295,8 @@ On Windows, run the graphical tests with PowerShell. An Emacs window opens; leav
 powershell -ExecutionPolicy Bypass -File scripts\run-gui-tests.ps1
 ```
 
+The script writes a log to `dist\logs\run-gui-tests_<yyyymmdd_hhmmss>.log` and a copy to `run-gui-tests_latest.log` (Git ignores `dist/`). The first and last lines start with `#` and hold the versions of Windows and Emacs and the exit code. Each test has one line of tab-separated `RESULT`, its name, `PASS`, `FAIL` or `SKIP`, and a finding. The log shows your home folder and the temporary folder as `%USERPROFILE%` and `%TEMP%`, and never holds the name of the machine: `-Tag win1` gives it a short name. `-Tests <regexp>` selects tests.
+
 The graphical tests use these fonts:
 
 | Use             | Linux                                              | Windows                                |

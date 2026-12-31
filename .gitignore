@@ -15,6 +15,7 @@
 /tmp/
 /project.altodo
 /project_done.altodo
+/dist/
 
 # OS metadata files
 .DS_Store

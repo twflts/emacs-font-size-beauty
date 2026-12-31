@@ -295,6 +295,8 @@ Windows では、画面が必要なテストを PowerShell で実行する。Ema
 powershell -ExecutionPolicy Bypass -File scripts\run-gui-tests.ps1
 ```
 
+スクリプトは、ログを `dist\logs\run-gui-tests_<yyyymmdd_hhmmss>.log` に書き、同じ内容を `run-gui-tests_latest.log` に複製する（`dist/` は Git の管理から外している）。先頭と末尾の行は `#` で始まり、Windows と Emacs の版、終了コードを書く。各テストは、タブ区切りの `RESULT`・テストの名前・`PASS`、`FAIL`、`SKIP` のいずれか・所見を 1 行で書く。ログでは、ホームフォルダを `%USERPROFILE%`、一時フォルダを `%TEMP%` と表示し、機器の名前は書かない。`-Tag win1` で短い名前を付けられる。`-Tests <正規表現>` でテストを選べる。
+
 画面が必要なテストは、次のフォントを使う。
 
 | 用途             | Linux                                              | Windows                                |
