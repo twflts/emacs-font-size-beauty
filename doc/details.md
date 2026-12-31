@@ -34,7 +34,7 @@ See [Quick Start](../README.md#quick-start) for `setq`, `use-package`, and `leaf
 `font-size-beauty-fonts` accepts four kinds of ROLE keys. Any omitted role leaves your existing configuration untouched.
 
 - `ascii`: sets the `default` face `:family` (globally and per frame). Read via `(face-attribute 'default :family)`. Used for ASCII and characters not covered by other roles.
-- `japanese`: configures fontsets (`set-fontset-font`) for scripts `kana`, `han`, and `cjk-misc`, plus charsets `japanese-jisx0208`, `japanese-jisx0212`, and `katakana-jisx0201`. Entries are first added with `prepend`. If `あ` or `亜` is still not drawn with the chosen family (observed on Windows), the package replaces the CJK radical, symbol, kana, ideograph (including planes 2 and 3), and full-width ranges directly. This check runs on every adjustment.
+- `japanese`: configures fontsets (`set-fontset-font`) for scripts `kana`, `han`, and `cjk-misc`, plus charsets `japanese-jisx0208`, `japanese-jisx0212`, and `katakana-jisx0201`. The JIS charsets also hold Greek and Cyrillic letters and Latin-1 signs (such as `§` and `×`). Where their `char-width` is 1 (English, Russian, and similar language environments), they are left out and keep the default font, unless `font-size-beauty-wide-width` is enabled. Entries are first added with `prepend`. If `あ` or `亜` is still not drawn with the chosen family (observed on Windows), the package replaces the CJK radical, symbol, kana, ideograph (including planes 2 and 3), and full-width ranges directly. This check runs on every adjustment.
 - `emoji`: configures the `emoji` script fontset. If the representative character is not drawn with the chosen family, ranges are replaced just like script roles.
 - Script names (`hangul`, `han`, `cyrillic`, etc.): configures the fontset for any script known to `char-script-table`. See the next section.
 
@@ -66,13 +66,18 @@ Behavior:
 
 - The first installed candidate family is used. Unknown script names signal a `user-error` when enabling the mode.
 - The font is added with `prepend`. If the script's representative character (first entry of `script-representative-chars`, such as `한` for `hangul`) is not drawn with that family, all non-ASCII ranges of the script are replaced (checked on each adjustment). ASCII ranges are never replaced: `latin` and scripts without a representative character (such as `mathematical`) only receive `prepend` (ASCII is controlled by the `ascii` role).
-- Two-cell ratio fitting runs for fonts drawing the strings in `font-size-beauty-probe-strings` (default `("あ" "한" "中" "😀")`), so Hangul aligns automatically once assigned. Add a representative character to `font-size-beauty-probe-strings` for any other full-width script; half-width scripts such as Cyrillic only need the font assignment.
+- Two-cell ratio fitting runs for fonts drawing the strings in `font-size-beauty-probe-strings` (default `("あ" "한" "中" "😀")`), so Hangul aligns automatically once assigned. Add a representative character to `font-size-beauty-probe-strings` for any other full-width script.
+- A font has a single ratio. When one Noto Sans CJK font draws both Japanese and Hangul, `rescale` leaves one of them off two cells, because its Hangul advance (0.92 em) is narrower than its ideographs (1 em): `한` takes about 1.8 cells, and `font-size-beauty-apply` reports a warning. Assign another font to `hangul` (such as `NanumGothic`), or set `font-size-beauty-cjk-fit` to `pad`.
+- Half-width scripts (Cyrillic, Greek, Thai, etc.) are not rescaled. They fit one cell only with a monospaced font whose advance, relative to the em, equals that of the default font. For Liberation Mono (0.6 em), `DejaVu Sans Mono` suits Cyrillic and `Tlwg Mono` suits Thai. Do not add their characters to `font-size-beauty-probe-strings`: that widens them to two cells.
+- Scripts that rely on shaping or on varying advances, such as Arabic and Devanagari, do not align to cells.
 
 Notes for Chinese:
 
 - Ideographs share the `han` script across Japanese, Chinese, and Korean. Because `japanese` sets `han`, kanji default to the `japanese` font when both are used.
 - To render ideographs with Chinese glyph shapes, add a `han` role (e.g., `(han "Noto Sans CJK SC")`). `han` is applied after `japanese` and draws all ideographs (per-buffer switching between Japanese and Chinese glyph variants is not supported).
-- Bopomofo uses the `bopomofo` script. Simplified vs. Traditional shapes depend on the chosen font rather than the script name.
+- Bopomofo uses the `bopomofo` script. It fits two cells with the same font as `han` (e.g., `(bopomofo "Noto Sans CJK TC")`).
+- Without a `han` role, simplified characters missing from the Japanese font (such as `汉`) are drawn with another font that Emacs picks, and may not fit two cells. Assign `han`, or add `"汉"` to `font-size-beauty-probe-strings`. Likewise, add an ideograph of plane 2 (such as `𠀀`) when a separate font draws it.
+- Simplified vs. Traditional shapes depend on the chosen font rather than the script name.
 
 
 ## Detailed Comparison of Display Styles
@@ -170,7 +175,7 @@ Details and behavior:
 
 Each string in `font-size-beauty-probe-strings` represents a single glyph that should occupy two cells. The package finds which font draws each string (ignoring the default font's family) and fits its ratio in `face-font-rescale-alist`. Add representative characters for any other full-width scripts you want aligned (see [Configuring Other Scripts](#configuring-other-scripts-hangul-chinese-cyrillic-etc)).
 
-If the residual width error exceeds `font-size-beauty-cell-tolerance`, `font-size-beauty-apply` reports a warning. It appears for manual runs such as `M-x font-size-beauty-apply`, not for automatic re-adjustments. See [How Widths and Ratios Are Calculated](#how-widths-and-ratios-are-calculated) for the algorithm.
+If the residual width error exceeds `font-size-beauty-cell-tolerance`, `font-size-beauty-apply` reports a warning. When a font draws several of the strings, the largest error counts. It appears for manual runs such as `M-x font-size-beauty-apply`, not for automatic re-adjustments. See [How Widths and Ratios Are Calculated](#how-widths-and-ratios-are-calculated) for the algorithm.
 
 
 #### Using Your Own `face-font-rescale-alist` Entries

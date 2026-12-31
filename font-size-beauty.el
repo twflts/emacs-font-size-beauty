@@ -342,6 +342,10 @@ Set to nil to disable persistent caching across Emacs sessions.
 (defvar font-size-beauty--applied-fonts nil
   "The families set from `font-size-beauty-fonts', as ((ROLE . FAMILY)).")
 
+(defvar font-size-beauty--applied-letters nil
+  "The ranges that the `japanese' role left out when it was set.
+See `font-size-beauty--narrow-letters'.")
+
 (defvar font-size-beauty--applied-weights nil
   "The weights set in the fontsets by role, as ((ROLE . WEIGHT)).")
 
@@ -1077,11 +1081,61 @@ lower limit asks for it."
 ;;; Setting the fonts
 
 (defconst font-size-beauty--japanese-targets
-  '(kana han cjk-misc japanese-jisx0208 japanese-jisx0212
-    katakana-jisx0201)
-  "Scripts and charsets set for the `japanese' role.
-The font of the whole range above #x80 is not replaced, so the fonts
-you set for symbols or icons are kept.")
+  '(kana han cjk-misc katakana-jisx0201)
+  "Scripts and charsets set as a whole for the `japanese' role.
+The letters and symbols of the JIS charsets are set too, except those of
+`font-size-beauty--narrow-letters'.  The font of the whole range above
+#x80 is not replaced, so the fonts you set for symbols or icons are
+kept.")
+
+(defun font-size-beauty--japanese-other-chars ()
+  "Return the characters of the JIS charsets that no script target covers.
+Those are the letters and symbols of `japanese-jisx0208' and
+`japanese-jisx0212'.  The list is kept until the cache is cleared."
+  (or (gethash 'japanese-other-chars font-size-beauty--cache)
+      (let (chars)
+        (dolist (charset '(japanese-jisx0208 japanese-jisx0212))
+          (map-charset-chars
+           (lambda (range _arg)
+             (let ((char (car range)))
+               ;; Slots of the charset without a Unicode character come
+               ;; after #x10ffff.
+               (while (<= char (min (cdr range) #x10ffff))
+                 (unless (memq (aref char-script-table char)
+                               font-size-beauty--japanese-targets)
+                   (push char chars))
+                 (setq char (1+ char)))))
+           charset))
+        (puthash 'japanese-other-chars (delete-dups chars)
+                 font-size-beauty--cache))))
+
+(defun font-size-beauty--narrow-letters ()
+  "Return the letters that the `japanese' role must leave alone, as ranges.
+The JIS charsets hold Greek and Cyrillic letters and signs of Latin-1,
+and a Japanese font draws them two cells wide.  That is right only
+where they count as two columns: in a Japanese, Chinese or Korean
+language environment, and with `font-size-beauty-wide-width'."
+  (unless font-size-beauty-wide-width
+    (font-size-beauty--ranges
+     (cl-remove-if-not
+      (lambda (char)
+        (and (memq (aref char-script-table char) '(latin greek cyrillic))
+             (eql (char-width char) 1)))
+      (font-size-beauty--japanese-other-chars)))))
+
+(defun font-size-beauty--set-japanese (spec letters)
+  "Set the fontset targets of the `japanese' role to SPEC.
+LETTERS are the ranges to leave out."
+  (dolist (target (append
+                   font-size-beauty--japanese-targets
+                   (font-size-beauty--ranges
+                    (cl-remove-if
+                     (lambda (char)
+                       (cl-some (lambda (range)
+                                  (<= (car range) char (cdr range)))
+                                letters))
+                     (font-size-beauty--japanese-other-chars)))))
+    (set-fontset-font t target spec nil 'prepend)))
 
 (defconst font-size-beauty--japanese-ranges
   '((#x2e80 . #x2fdf) (#x3000 . #x30ff) (#x31f0 . #x31ff)
@@ -1298,7 +1352,10 @@ covers the frames made later.  Setting the same family again would add
 the same entry to the fontset once more, so what was set is remembered.  The
 family of the default face is looked at instead: a theme or a call of
 `set-face-attribute' can change it behind this library."
-  (let ((weight nil))
+  (let ((weight nil)
+        ;; They change with the language environment.
+        (letters (and (eq role 'japanese)
+                      (font-size-beauty--narrow-letters))))
     (if (eq role 'ascii)
         (let ((frame (selected-frame)))
           (unless (equal family (face-attribute 'default :family t))
@@ -1325,13 +1382,16 @@ family of the default face is looked at instead: a theme or a call of
       (unless (and (equal family
                           (cdr (assq role font-size-beauty--applied-fonts)))
                    (equal weight
-                          (cdr (assq role font-size-beauty--applied-weights))))
+                          (cdr (assq role font-size-beauty--applied-weights)))
+                   (or (not (eq role 'japanese))
+                       (equal letters font-size-beauty--applied-letters)))
         (let ((spec (if weight
                         (font-spec :family family :weight weight)
                       (font-spec :family family))))
           (if (eq role 'japanese)
-              (dolist (target font-size-beauty--japanese-targets)
-                (set-fontset-font t target spec nil 'prepend))
+              (progn
+                (font-size-beauty--set-japanese spec letters)
+                (setq font-size-beauty--applied-letters letters))
             ;; `emoji' and the scripts are targets of `set-fontset-font'.
             (set-fontset-font t role spec nil 'prepend))
           ;; The fonts that frames have already realized from the old
@@ -2166,19 +2226,22 @@ cache of Emacs needs no clearing here."
 (defun font-size-beauty--targets (ascii)
   "Return the fonts to fit, drawn from `font-size-beauty-probe-strings'.
 ASCII is the family name of the default font, which is left out.  The
-result is a list of (FAMILY KEYS SAMPLE EMOJI): the family name, its
-rescale keys, the string that draws it, and non-nil for an emoji.  A
-family appears once."
+result is a list of (FAMILY KEYS SAMPLE EMOJI . OTHERS): the family
+name, its rescale keys, the string that draws it, non-nil for an emoji,
+and the further strings that it draws.  A family appears once."
   (let (targets)
     (dolist (sample font-size-beauty-probe-strings)
       (let* ((font (and (> (length sample) 0)
                         (font-size-beauty--font-at sample)))
-             (family (font-size-beauty--font-family font)))
-        (when (and family (not (equal family ascii))
-                   (not (assoc family targets)))
-          (push (list family (font-size-beauty--rescale-keys-for font) sample
-                      (eq (aref char-script-table (aref sample 0)) 'emoji))
-                targets))))
+             (family (font-size-beauty--font-family font))
+             (known (assoc family targets)))
+        (cond
+         ((or (null family) (equal family ascii)))
+         (known (nconc known (list sample)))
+         (t (push (list family (font-size-beauty--rescale-keys-for font)
+                        sample
+                        (eq (aref char-script-table (aref sample 0)) 'emoji))
+                  targets)))))
     (nreverse targets)))
 
 (defun font-size-beauty--cached-ratio (ascii target base cell)
@@ -2233,7 +2296,7 @@ ASCII is the family name of the default font."
 ASCII is the family name of the default font and TARGETS comes from
 `font-size-beauty--targets'.  Measure on the selected frame unless the
 ratios are cached.  Return an alist of (FAMILY . RELATIVE-ERROR)
-measured after rescaling."
+measured after rescaling, for the string that is the most off."
   (let* ((base (font-size-beauty--default-pixel-size))
          (cell (string-pixel-width "a"))
          ;; Ratios already fitted for this size.
@@ -2320,21 +2383,32 @@ measured after rescaling."
       (dolist (target targets)
         (when (nth 3 target)
           (font-size-beauty--adjust-emoji (nth 2 target)))))
-    (dolist (target targets)
-      (let ((width (string-pixel-width (nth 2 target))))
-        (when (> cell 0)
-          ;; The glyphs of a padded font are widened to two cells later,
-          ;; so a narrower one is not off the grid.
-          (when (and (font-size-beauty--pad-candidate-p target)
-                     (gethash (font-size-beauty--pad-key target base cell)
-                              font-size-beauty--cache))
-            (setq width (max width (* 2 cell))))
-          (push (cons (car target) (- (/ width (* 2.0 cell)) 1.0))
-                errors))))
-    (if (and (cl-every #'identity fitted)
-             (font-size-beauty--drop-stale-ratios ascii targets errors))
-        (font-size-beauty--rescale ascii targets)
-      errors)))
+    (cl-flet ((off-grid (target sample)
+                (let ((width (string-pixel-width sample)))
+                  ;; The glyphs of a padded font are widened to two cells
+                  ;; later, so a narrower one is not off the grid.
+                  (when (and (font-size-beauty--pad-candidate-p target)
+                             (gethash (font-size-beauty--pad-key
+                                       target base cell)
+                                      font-size-beauty--cache))
+                    (setq width (max width (* 2 cell))))
+                  (- (/ width (* 2.0 cell)) 1.0))))
+      (when (> cell 0)
+        (dolist (target targets)
+          (push (cons (car target) (off-grid target (nth 2 target)))
+                errors)))
+      (if (and (cl-every #'identity fitted)
+               (font-size-beauty--drop-stale-ratios ascii targets errors))
+          (font-size-beauty--rescale ascii targets)
+        ;; A font has one ratio, and the glyphs of its scripts can differ
+        ;; in width: the Hangul of Noto Sans CJK is narrower than its
+        ;; kana.  Another ratio would not help, so this comes last.
+        (dolist (target targets errors)
+          (dolist (sample (nthcdr 4 target))
+            (let ((entry (assoc (car target) errors))
+                  (other (off-grid target sample)))
+              (when (and entry (> (abs other) (abs (cdr entry))))
+                (setcdr entry other)))))))))
 
 ;;; Wide symbols
 
@@ -3317,6 +3391,7 @@ An invalid option leaves the mode off."
   ;; the entries that were there before.
   (font-size-beauty--restore-family)
   (setq font-size-beauty--applied-fonts nil
+        font-size-beauty--applied-letters nil
         font-size-beauty--applied-weights nil)
   (font-size-beauty--restore-weight)
   ;; Each frame realizes its fonts from its own fontset.  This comes

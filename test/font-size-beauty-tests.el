@@ -1752,7 +1752,9 @@ That is the case of `emacs -Q', where the font of the frame decides."
           (let ((calls (font-size-beauty-tests--counting-fontsets
                          (font-size-beauty-apply nil t))))
             (should calls)
-            (should (cl-every (lambda (call) (symbolp (car call))) calls))
+            (should-not (cl-intersection (mapcar #'car calls)
+                                         font-size-beauty--japanese-ranges
+                                         :test #'equal))
             (should (font-size-beauty--draws-p
                      "WenQuanYi Zen Hei Mono" '(?あ ?亜))))
         (font-size-beauty--disable)))))
@@ -1772,7 +1774,11 @@ That is the case of `emacs -Q', where the font of the frame decides."
           (font-size-beauty-fonts '((japanese "WenQuanYi Zen Hei Mono"))))
       (unwind-protect
           (cl-letf (((symbol-function 'font-size-beauty--draws-p)
-                     (lambda (&rest _) nil)))
+                     (lambda (&rest _) nil))
+                    ;; These are set as ranges too.
+                    ((symbol-function
+                      'font-size-beauty--japanese-other-chars)
+                     #'ignore))
             (let* ((calls (font-size-beauty-tests--counting-fontsets
                             (font-size-beauty-apply nil t)))
                    (ranges (cl-remove-if-not (lambda (c) (consp (car c)))
@@ -4236,6 +4242,137 @@ a segmentation fault here (Emacs 29.3 and 31.1), which fails the run."
             (should (re-search-forward "drawn font of ASCII: " nil t))))
       (when (get-buffer "*font-size-beauty-diag*")
         (kill-buffer "*font-size-beauty-diag*")))))
+
+;;; Other languages
+
+(defmacro font-size-beauty-tests--with-languages (&rest body)
+  "Run BODY with the `japanese' role, then restore the language and fonts."
+  (declare (indent 0))
+  `(font-size-beauty-tests--with-gui
+     (let ((font-size-beauty-size 18)
+           (font-size-beauty-fonts '((japanese "IPAGothic")))
+           (language current-language-environment)
+           (letters '(#x80 . #x4ff)))
+       (unwind-protect
+           (progn
+             ;; Another test can have set the letters before.
+             (dolist (fontset '(nil t))
+               (set-fontset-font fontset letters
+                                 (font-spec :family "Liberation Mono")))
+             (set-language-environment "English")
+             ,@body)
+         (set-language-environment language)
+         (font-size-beauty--disable)
+         (dolist (fontset '(nil t))
+           (set-fontset-font fontset letters
+                             (font-spec :family "Liberation Mono")))))))
+
+(defun font-size-beauty-tests--columns-match-p (string)
+  "Return non-nil if STRING is drawn as wide as its columns say."
+  (= (string-pixel-width string)
+     (* (string-width string) (string-pixel-width "a"))))
+
+(ert-deftest font-size-beauty-test-gui-japanese-leaves-narrow-letters ()
+  "The `japanese' role does not widen letters that are one column wide."
+  (font-size-beauty-tests--with-languages
+    (dolist (font-size-beauty-cjk-fit '(rescale pad))
+      (font-size-beauty-apply nil t)
+      (should-not font-size-beauty--last-error)
+      (dolist (string '("Русский" "Ελληνικά" "×§±" "Tiếng Việt" "日本語"))
+        (ert-info (string :prefix "Text: ")
+          (should (font-size-beauty-tests--columns-match-p string))))
+      ;; The symbols that the default font lacks stay with the role.
+      (should (font-size-beauty--draws-p "IPAGothic" '(?※ ?あ ?亜))))))
+
+(ert-deftest font-size-beauty-test-gui-letters-follow-the-language ()
+  "The role gets the letters when the language makes them two columns."
+  (font-size-beauty-tests--with-languages
+    (let (targets)
+      (cl-flet ((adjust ()
+                  (setq targets
+                        (mapcar #'car
+                                (font-size-beauty-tests--counting-fontsets
+                                  (font-size-beauty-apply nil t)))))
+                (set-p (char)
+                  (cl-some (lambda (target)
+                             (and (consp target)
+                                  (<= (car target) char (cdr target))))
+                           targets)))
+        (adjust)
+        (should (memq 'kana targets))
+        (should (set-p ?※))
+        (dolist (char '(?Ж ?Ω ?×))
+          (should-not (set-p char)))
+        ;; Nothing is set again while nothing changes.
+        (should-not (adjust))
+        (set-language-environment "Japanese")
+        (adjust)
+        (dolist (char '(?※ ?Ж ?Ω ?×))
+          (should (set-p char)))
+        ;; This one is a single column in Japanese too.
+        (should-not (set-p ?é))
+        (should-not (adjust))
+        (font-size-beauty--disable)
+        (should-not font-size-beauty--applied-letters)))))
+
+(ert-deftest font-size-beauty-test-gui-wide-width-widens-the-letters ()
+  "With `font-size-beauty-wide-width' the letters are two cells wide."
+  (font-size-beauty-tests--with-languages
+    (let ((font-size-beauty-wide-width t))
+      (font-size-beauty-apply nil t)
+      (dolist (string '("Русский" "Ελλην" "×§±"))
+        (should (= (* 2 (length string)) (string-width string)))
+        (should (font-size-beauty-tests--columns-match-p string))))))
+
+(ert-deftest font-size-beauty-test-narrow-letters ()
+  "The letters that are left out follow the width of the characters."
+  (let ((font-size-beauty--cache (make-hash-table :test #'equal))
+        (font-size-beauty-wide-width nil))
+    (cl-flet ((left-out-p (char)
+                (cl-some (lambda (range) (<= (car range) char (cdr range)))
+                         (font-size-beauty--narrow-letters))))
+      (cl-letf (((symbol-function 'char-width)
+                 (lambda (char) (if (eql char ?Ω) 2 1))))
+        (dolist (char '(?Ж ?λ ?× ?é))
+          (should (left-out-p char)))
+        ;; Two columns, a symbol, and ASCII.
+        (dolist (char '(?Ω ?※ ?─ ?a))
+          (should-not (left-out-p char)))
+        (let ((font-size-beauty-wide-width t))
+          (should-not (font-size-beauty--narrow-letters)))))
+    (let ((others (font-size-beauty--japanese-other-chars)))
+      (should (memq ?※ others))
+      ;; The script targets cover these.
+      (dolist (char '(?亜 ?あ ?、))
+        (should-not (memq char others)))
+      (should (<= (apply #'max others) #x10ffff)))))
+
+;; Named to run last: its font stays in the default fontset, and the later
+;; tests would get it for glyphs that their own fonts lack.
+(ert-deftest font-size-beauty-test-zlast-error-of-every-probe-string ()
+  "A font that fits one probe string but not another is reported."
+  (skip-unless (find-font (font-spec :family "Noto Sans CJK JP")))
+  (font-size-beauty-tests--with-gui
+    (let ((font-size-beauty-size 18)
+          (font-size-beauty-probe-strings '("あ" "한" "中"))
+          (font-size-beauty-fonts '((japanese "Noto Sans CJK JP")
+                                    (hangul "Noto Sans CJK JP"))))
+      (unwind-protect
+          (cl-flet ((off ()
+                      (font-size-beauty--clear-own-ratios)
+                      (font-size-beauty-apply nil t)
+                      (cdr (assoc "Noto Sans CJK JP"
+                                  (plist-get font-size-beauty-last-result
+                                             :errors)))))
+            ;; Hangul has 0.92 em, kana and han have 1 em.
+            (should (< (off) -0.05))
+            (should (= 1.0 (font-size-beauty-tests--ratio "あ")))
+            (should (= (off) (1- (font-size-beauty-tests--ratio "한"))))
+            ;; `pad' widens each glyph.
+            (let ((font-size-beauty-cjk-fit 'pad))
+              (should (= 0 (off)))
+              (should (= 1.0 (font-size-beauty-tests--ratio "한")))))
+        (font-size-beauty--disable)))))
 
 ;;; The measurement of the startup (scripts/measure-apply-timings.el)
 

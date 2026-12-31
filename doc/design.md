@@ -37,7 +37,7 @@ font-size-beauty は、描画されるフォントの実際の幅を測って文
 `font-size-beauty-fonts` の役割（ROLE）と、参照する値は、次のとおりである。
 
 - `ascii`: デフォルトフェイスの `:family`（`(face-attribute 'default :family)`）
-- `japanese`: `set-fontset-font` のスクリプト `kana`・`han`・`cjk-misc` と、文字集合 `japanese-jisx0208`・`japanese-jisx0212`・`katakana-jisx0201`。確認と置き換えの対象の範囲は、`font-size-beauty--japanese-ranges`
+- `japanese`: `set-fontset-font` のスクリプト `kana`・`han`・`cjk-misc` と、文字集合 `japanese-jisx0208`・`japanese-jisx0212`・`katakana-jisx0201`。JIS X 0208・0212 のギリシャ文字・キリル文字・ラテン文字と記号のうち、`char-width` が 1 の文字は除く（`font-size-beauty--narrow-letters`）。日本語フォントは、これらを 2 セルで描画し、桁とずれるためである。`font-size-beauty-wide-width` が有効なときは、除かない。確認と置き換えの対象の範囲は、`font-size-beauty--japanese-ranges`
 - `emoji`: スクリプト `emoji`。確認と置き換えは、スクリプト名と同じ方法で行う
 - スクリプト名: `char-script-table` に載っているスクリプト（`font-size-beauty--role-p`）。ハングル（`hangul`）・タイ語（`thai`）・キリル文字（`cyrillic`）などである。置き換えの範囲は、`char-script-table` から求め、ASCII の範囲は含めない（デフォルトフェイスが描画する ASCII に、フォントセットの範囲が及ぶと、フェイスのフォントを置き換えてしまうため。`font-size-beauty--script-ranges`）。確認の文字は、`script-representative-chars` の最初の文字（ベクタの場合は最初の要素）である。代表の文字が無いスクリプトと、ASCII の文字（`latin`）は、確認と置き換えを行わず、`prepend` の追加だけを行う
 
