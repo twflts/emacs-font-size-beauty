@@ -6,15 +6,18 @@
 ;;   emacs -Q --batch -L . -l test/font-size-beauty-tests.el \
 ;;         -f ert-run-tests-batch-and-exit
 ;; Tests that need a graphical frame are skipped there.  Run them with
-;; scripts/run-gui-tests.sh, which uses Xvfb.  They expect the families
-;; Liberation Mono, IPAGothic and Noto Color Emoji (WenQuanYi Zen Hei
-;; Mono for the symbol fallback) and skip themselves without them.
+;; scripts/run-gui-tests.sh, which uses Xvfb.  They skip themselves
+;; without the families Liberation Mono, IPAGothic and Noto Color Emoji;
+;; some need WenQuanYi Zen Hei Mono, FreeMono or DejaVu Sans Mono too.
 
 ;;; Code:
 
 (require 'ert)
 (require 'cl-lib)
 (require 'font-size-beauty)
+
+;; The measurements of the tests must not replace those of the user.
+(setq font-size-beauty-cache-file nil)
 
 (defun font-size-beauty-tests--gui-p ()
   "Return non-nil if the GUI tests can run: a graphical frame and fonts."
@@ -689,8 +692,11 @@ composition counts."
     (insert string "x")
     (set-window-buffer nil (current-buffer))
     (redisplay t)
-    (- (car (posn-x-y (posn-at-point (1+ (length string)))))
-       (car (posn-x-y (posn-at-point (point-min)))))))
+    (let ((start (posn-x-y (posn-at-point (point-min))))
+          (end (posn-x-y (posn-at-point (1+ (length string))))))
+      ;; In a narrow window the row wraps, and the columns say nothing.
+      (should (< (abs (- (cdr end) (cdr start))) (frame-char-height)))
+      (- (car end) (car start)))))
 
 (ert-deftest font-size-beauty-test-pad-advance-of-a-font ()
   "The advance is the one of the entry, in proportion for another size."
@@ -1429,6 +1435,7 @@ startup on GTK, and makes Emacs recreate the default font."
 
 (ert-deftest font-size-beauty-test-gui-disable-restores ()
   "Turning the mode off gives back the height, the ratios and the width table."
+  (skip-unless (find-font (font-spec :family "WenQuanYi Zen Hei Mono")))
   (font-size-beauty-tests--with-gui
     (let ((font-size-beauty-size 28)
           (font-size-beauty-wide-width t)
@@ -1583,6 +1590,7 @@ whole CJK range with a test font.")
 
 (ert-deftest font-size-beauty-test-gui-fonts-set-once ()
   "The fontsets are set once, and again only when the family changes."
+  (skip-unless (find-font (font-spec :family "WenQuanYi Zen Hei Mono")))
   (font-size-beauty-tests--with-gui
     (let ((font-size-beauty-size nil)
           (font-size-beauty-fonts '((japanese "IPAGothic")
@@ -1600,6 +1608,7 @@ whole CJK range with a test font.")
 
 (ert-deftest font-size-beauty-test-gui-fonts-family-restored ()
   "Turning the mode off gives the default face its family back."
+  (skip-unless (find-font (font-spec :family "FreeMono")))
   (font-size-beauty-tests--with-gui
     (let ((font-size-beauty-size nil)
           (font-size-beauty-fonts '((ascii "FreeMono")))
@@ -1718,6 +1727,7 @@ whole CJK range with a test font.")
 (ert-deftest font-size-beauty-test-gui-fonts-unspecified-family-restored ()
   "The family comes back when no family was declared for new frames.
 That is the case of `emacs -Q', where the font of the frame decides."
+  (skip-unless (find-font (font-spec :family "FreeMono")))
   (font-size-beauty-tests--with-gui
     (let ((font-size-beauty-size nil)
           (font-size-beauty-fonts '((ascii "FreeMono"))))
@@ -1734,6 +1744,7 @@ That is the case of `emacs -Q', where the font of the frame decides."
 
 (ert-deftest font-size-beauty-test-gui-japanese-added-when-it-takes ()
   "No range is set outright while the added entries are in effect."
+  (skip-unless (find-font (font-spec :family "WenQuanYi Zen Hei Mono")))
   (font-size-beauty-tests--with-gui
     (let ((font-size-beauty-size nil)
           (font-size-beauty-fonts '((japanese "WenQuanYi Zen Hei Mono"))))
@@ -1753,6 +1764,7 @@ That is the case of `emacs -Q', where the font of the frame decides."
 
 (ert-deftest font-size-beauty-test-zlast-japanese-ranges-when-it-does-not ()
   "If the added entries do not take, the ranges are set in both fontsets."
+  (skip-unless (find-font (font-spec :family "WenQuanYi Zen Hei Mono")))
   (font-size-beauty-tests--with-gui
     (let ((font-size-beauty--japanese-ranges
            font-size-beauty-tests--probe-ranges)
@@ -1778,6 +1790,7 @@ That is the case of `emacs -Q', where the font of the frame decides."
 
 (ert-deftest font-size-beauty-test-zlast-japanese-checked-every-time ()
   "A frame whose entries were lost gets the ranges on the next adjustment."
+  (skip-unless (find-font (font-spec :family "WenQuanYi Zen Hei Mono")))
   (font-size-beauty-tests--with-gui
     (let ((font-size-beauty--japanese-ranges
            font-size-beauty-tests--probe-ranges)
@@ -1816,6 +1829,7 @@ That is the case of `emacs -Q', where the font of the frame decides."
 
 (ert-deftest font-size-beauty-test-zlast-script-role ()
   "A script as a role sets the fontset of that script."
+  (skip-unless (find-font (font-spec :family "WenQuanYi Zen Hei Mono")))
   (font-size-beauty-tests--with-gui
     (let ((font-size-beauty-size nil)
           (font-size-beauty-fonts '((hangul "No Such Gothic"
@@ -1832,6 +1846,7 @@ That is the case of `emacs -Q', where the font of the frame decides."
 
 (ert-deftest font-size-beauty-test-zlast-han-role-after-japanese ()
   "The role `han' wins over `japanese' for the ideographs, not for kana."
+  (skip-unless (find-font (font-spec :family "WenQuanYi Zen Hei Mono")))
   (font-size-beauty-tests--with-gui
     (let ((font-size-beauty-size nil)
           (font-size-beauty-fonts '((han "WenQuanYi Zen Hei Mono")
@@ -1850,6 +1865,7 @@ That is the case of `emacs -Q', where the font of the frame decides."
 
 (ert-deftest font-size-beauty-test-zlast-script-role-takes-over ()
   "If the entries added for a script do not take, its ranges are set."
+  (skip-unless (find-font (font-spec :family "WenQuanYi Zen Hei Mono")))
   (font-size-beauty-tests--with-gui
     (let ((font-size-beauty-size nil)
           (font-size-beauty-fonts '((hangul "WenQuanYi Zen Hei Mono"))))
@@ -1880,6 +1896,7 @@ That is the case of `emacs -Q', where the font of the frame decides."
 
 (ert-deftest font-size-beauty-test-gui-japanese-beats-frame-entries ()
   "The role wins over entries in the fontset of the frame, and a new height."
+  (skip-unless (find-font (font-spec :family "WenQuanYi Zen Hei Mono")))
   (font-size-beauty-tests--with-gui
     (let ((font-size-beauty--japanese-ranges
            font-size-beauty-tests--probe-ranges)
@@ -2244,15 +2261,17 @@ That is the case of `emacs -Q', where the font of the frame decides."
             (setq second (make-frame '((width . 40) (height . 10))))
             (set-face-attribute 'default second :height 150)
             (font-size-beauty--reapply-all)
-            (let ((orig (symbol-function 'string-pixel-width)))
-              (cl-letf (((symbol-function 'string-pixel-width)
-                         (lambda (&rest args)
-                           (setq count (1+ count))
-                           (apply orig args))))
-                (font-size-beauty--reapply-all)
-                (font-size-beauty--reapply-all)))
-            ;; One table is more than a thousand characters.
-            (should (< count 300)))
+            (should font-size-beauty--width-table)
+            (cl-letf (((symbol-function 'font-size-beauty--measure-wide-ranges)
+                       (lambda (&rest _) (setq count (1+ count)) nil))
+                      ((symbol-function
+                        'font-size-beauty--ranges-to-width-table)
+                       (lambda (&rest _)
+                         (setq count (1+ count))
+                         (make-char-table nil))))
+              (font-size-beauty--reapply-all)
+              (font-size-beauty--reapply-all))
+            (should (= count 0)))
         (when (frame-live-p second)
           (delete-frame second))
         (font-size-beauty--disable)
@@ -4217,5 +4236,77 @@ a segmentation fault here (Emacs 29.3 and 31.1), which fails the run."
             (should (re-search-forward "drawn font of ASCII: " nil t))))
       (when (get-buffer "*font-size-beauty-diag*")
         (kill-buffer "*font-size-beauty-diag*")))))
+
+;;; The measurement of the startup (scripts/measure-apply-timings.el)
+
+(defvar fsb-measure--cache-path)
+(declare-function fsb-measure--build-payload "measure-apply-timings")
+(declare-function fsb-measure--redirect-cache "measure-apply-timings")
+(declare-function fsb-measure--run-error "measure-apply-timings" (library))
+
+(defmacro font-size-beauty-tests--with-measure (package-dir error &rest body)
+  "Run BODY as if a startup with ERROR was measured for PACKAGE-DIR."
+  (declare (indent 2))
+  `(let ((process-environment
+          (cons (concat "FSB_MEASURE_PACKAGE_DIR=" ,package-dir)
+                process-environment))
+         (font-size-beauty--timings
+          (list '(:started-at 5.0 :total-ms 1.0 :reason theme)
+                (list :started-at 2.0 :total-ms 1.0 :reason 'startup
+                      :error ,error))))
+     (load (expand-file-name
+            "scripts/measure-apply-timings.el"
+            (file-name-directory (locate-library "font-size-beauty")))
+           nil t)
+     ,@body))
+
+(ert-deftest font-size-beauty-test-measure-rejects-a-failed-startup ()
+  "A measurement counts only if the tested library was applied."
+  (let ((here (file-name-directory (locate-library "font-size-beauty"))))
+    (cl-flet ((outcome (directory error)
+                (font-size-beauty-tests--with-measure directory error
+                  (let ((payload (fsb-measure--build-payload)))
+                    (list (alist-get 'ok payload)
+                          (alist-get 'error payload))))))
+      (should (equal '(t nil) (outcome here nil)))
+      ;; Windows gives the directory with a drive in either case and
+      ;; without the last slash.
+      (should (equal '(t nil) (outcome (directory-file-name here) nil)))
+      (should (equal '(:json-false "startup apply failed: boom")
+                     (outcome here "boom")))
+      (let ((other (outcome (expand-file-name "test" here) nil)))
+        (should (eq :json-false (car other)))
+        (should (string-search "another copy" (cadr other)))))
+    (let* ((root (file-name-as-directory (make-temp-file "fsb-" t)))
+           (tested (concat root "fsb/font-size-beauty.el"))
+           (other (concat root "fsb-old/font-size-beauty.el")))
+      (cl-flet ((other-p (directory library)
+                  (font-size-beauty-tests--with-measure directory nil
+                    (and (fsb-measure--run-error library) t))))
+        (unwind-protect
+            (progn
+              (dolist (file (list tested other))
+                (make-directory (file-name-directory file))
+                (write-region "" nil file nil 'silent))
+              ;; A name that only begins like the tested one is another copy.
+              (dolist (directory (list (concat root "fsb")
+                                       (concat root "fsb/")))
+                (should-not (other-p directory tested))
+                (should (other-p directory other)))
+              ;; Without a directory to test, any copy will do.
+              (let ((default-directory (file-name-directory other)))
+                (should-not (other-p "" tested))))
+          (delete-directory root t))))))
+
+(ert-deftest font-size-beauty-test-measure-redirects-the-cache ()
+  "The isolated cache replaces a file set in the init file, but not nil."
+  (font-size-beauty-tests--with-measure "" nil
+    (let ((fsb-measure--cache-path "/isolated/cache.eld"))
+      (let ((font-size-beauty-cache-file "~/mine.eld"))
+        (fsb-measure--redirect-cache)
+        (should (equal "/isolated/cache.eld" font-size-beauty-cache-file)))
+      (let ((font-size-beauty-cache-file nil))
+        (fsb-measure--redirect-cache)
+        (should-not font-size-beauty-cache-file)))))
 
 ;;; font-size-beauty-tests.el ends here

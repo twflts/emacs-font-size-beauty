@@ -17,7 +17,10 @@
       (lines nil))
   (add-to-list 'load-path root)
   ;; A stale .elc next to an edited .el must not be tested.
-  (setq load-prefer-newer t)
+  (setq load-prefer-newer t
+        ;; A new font must not resize the frame: the window system answers
+        ;; later, and a test can meet a frame too narrow for its text.
+        frame-inhibit-implied-resize t)
   (condition-case err
       (progn
         (load (expand-file-name "test/font-size-beauty-tests.el" root) nil t)

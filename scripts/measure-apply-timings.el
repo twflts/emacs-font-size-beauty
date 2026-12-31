@@ -49,6 +49,7 @@
 (defvar font-size-beauty-cache-file)
 (defvar font-size-beauty-startup-delay)
 (defvar font-size-beauty--timer)
+(defvar font-size-beauty--check-timer)
 (defvar font-size-beauty--applying)
 (defvar font-size-beauty--reapply-pending)
 
@@ -72,6 +73,15 @@
 (defvar fsb-measure--done nil
   "Non-nil once measurement output has been written.")
 
+(defvar fsb-measure--cache-path nil
+  "Isolated file that replaces `font-size-beauty-cache-file', or nil.")
+
+(defvar fsb-measure--cache-at-start nil
+  "Non-nil if the isolated cache file existed when Emacs started.")
+
+(defvar fsb-measure--diag-error nil
+  "Message of an error in the diagnostics, or nil.")
+
 (defun fsb-measure--round-ms (val)
   "Return VAL rounded to 0.01, or nil if VAL is not a number."
   (when (numberp val)
@@ -87,6 +97,12 @@
     (ignore-errors (desktop-release-lock)))
   (let ((kill-emacs-hook nil))
     (kill-emacs code)))
+
+(defun fsb-measure--redirect-cache ()
+  "Use the isolated cache file, unless the user turned the cache off."
+  (when (and fsb-measure--cache-path
+             (bound-and-true-p font-size-beauty-cache-file))
+    (setq font-size-beauty-cache-file fsb-measure--cache-path)))
 
 (defun fsb-measure--apply-isolation ()
   "Redirect common Emacs state files under `FSB_MEASURE_STATE_DIR'."
@@ -110,9 +126,11 @@
         (let ((cache-path (expand-file-name "font-size-beauty-cache.eld" dir)))
           (when (and (equal (getenv "FSB_MEASURE_COLD_CACHE") "1")
                      (file-exists-p cache-path))
-            (ignore-errors (delete-file cache-path)))
+            (delete-file cache-path))
+          (setq fsb-measure--cache-path cache-path
+                fsb-measure--cache-at-start (file-exists-p cache-path))
           (with-eval-after-load 'font-size-beauty
-            (setq font-size-beauty-cache-file cache-path)))
+            (fsb-measure--redirect-cache)))
         (with-eval-after-load 'tramp-cache
           (setq tramp-persistency-file-name (expand-file-name "tramp" dir))))))
   (with-eval-after-load 'server
@@ -173,6 +191,22 @@
                               (t nil))))))
            (ignore-errors (display-monitor-attributes-list)))))
 
+(defun fsb-measure--run-error (library)
+  "Return why this run is no measurement of the tested package, or nil.
+LIBRARY is the file that `font-size-beauty' was loaded from.  A failed
+adjustment ends early, so its time would look like a fast one."
+  (let* ((timings (and (fboundp 'font-size-beauty-timings)
+                       (font-size-beauty-timings)))
+         (failure (plist-get (car (last timings)) :error))
+         (pkg-dir (getenv "FSB_MEASURE_PACKAGE_DIR")))
+    (cond
+     (failure (format "startup apply failed: %s" failure))
+     ;; An autoload loads from C, past the advice of
+     ;; `fsb-measure--install-package-precedence'.
+     ((and library pkg-dir (not (string-empty-p pkg-dir))
+           (not (file-in-directory-p library pkg-dir)))
+      (format "another copy was loaded: %s" library)))))
+
 (defun fsb-measure--build-payload (&optional status-error)
   "Build JSON-encodable alist for the current run.
 STATUS-ERROR, when non-nil, records a harness-level failure message."
@@ -188,6 +222,8 @@ STATUS-ERROR, when non-nil, records a harness-level failure message."
          (actual-lib (or (and (fboundp 'font-size-beauty-apply)
                               (symbol-file 'font-size-beauty-apply 'defun))
                          (locate-library "font-size-beauty")))
+         (status-error (or status-error
+                           (fsb-measure--run-error actual-lib)))
          (cache-file (and (boundp 'font-size-beauty-cache-file)
                           font-size-beauty-cache-file)))
     `((ok . ,(if status-error :json-false t))
@@ -202,6 +238,10 @@ STATUS-ERROR, when non-nil, records a harness-level failure message."
       (cache_file_exists . ,(if (and (stringp cache-file)
                                      (file-exists-p cache-file))
                                 t :json-false))
+      (cache_at_start . ,(if fsb-measure--cache-at-start t :json-false))
+      (init_had_error . ,(if (bound-and-true-p init-file-had-error)
+                             t :json-false))
+      (diag_error . ,fsb-measure--diag-error)
       (mode_enabled . ,(if (bound-and-true-p font-size-beauty-mode)
                            t :json-false))
       (startup_applied . ,(if (and (fboundp 'font-size-beauty-startup-applied-p)
@@ -257,8 +297,21 @@ STATUS-ERROR, when non-nil, records a harness-level failure message."
        (font-size-beauty-startup-applied-p)
        (not (bound-and-true-p font-size-beauty--applying))
        (not (bound-and-true-p font-size-beauty--reapply-pending))
-       (not (timerp (and (boundp 'font-size-beauty--timer)
-                         font-size-beauty--timer)))))
+       (not (timerp (bound-and-true-p font-size-beauty--timer)))
+       (not (timerp (bound-and-true-p font-size-beauty--check-timer)))))
+
+(defun fsb-measure--finish (file payload code)
+  "Write PAYLOAD to FILE and exit with CODE, or with 2 if that fails.
+This runs from a timer, where an error would leave Emacs running."
+  (let ((problem (alist-get 'error payload)))
+    (condition-case err
+        (fsb-measure--write-json file payload)
+      (error (setq problem (error-message-string err)
+                   code 2)))
+    (when problem
+      (princ (format "FSB_MEASURE_ERROR: %s\n" problem)
+             #'external-debugging-output))
+    (fsb-measure--exit-cleanly code)))
 
 (defun fsb-measure--poll ()
   "Timer callback that waits for startup apply completion, then exits."
@@ -279,16 +332,14 @@ STATUS-ERROR, when non-nil, records a harness-level failure message."
         ;; after the first apply is also captured.
         (when (>= fsb-measure--settled-ticks 2)
           (setq fsb-measure--done t)
-          (condition-case err
-              (progn
-                (fsb-measure--write-json json-file (fsb-measure--build-payload))
+          ;; The payload comes first: the diagnostics open other fonts.
+          (let* ((payload (fsb-measure--build-payload))
+                 (ok (eq t (alist-get 'ok payload))))
+            (condition-case err
                 (fsb-measure--capture-diag diag-file)
-                (fsb-measure--exit-cleanly 0))
-            (error
-             (fsb-measure--write-json
-              json-file
-              (fsb-measure--build-payload (error-message-string err)))
-             (fsb-measure--exit-cleanly 2)))))
+              (error (setf (alist-get 'diag_error payload)
+                           (error-message-string err))))
+            (fsb-measure--finish json-file payload (if ok 0 2)))))
        ((>= elapsed timeout)
         (setq fsb-measure--done t)
         (let ((msg (cond
@@ -301,15 +352,14 @@ STATUS-ERROR, when non-nil, records a harness-level failure message."
                     (t
                      (format "timed out after %.1fs waiting for startup apply"
                              timeout)))))
-          (fsb-measure--write-json json-file (fsb-measure--build-payload msg))
-          (princ (format "FSB_MEASURE_ERROR: %s\n" msg)
-                 #'external-debugging-output)
-          (fsb-measure--exit-cleanly 2)))
+          (fsb-measure--finish json-file (fsb-measure--build-payload msg) 2)))
        (t
         (setq fsb-measure--settled-ticks 0))))))
 
 (defun fsb-measure--start-watch ()
   "Start polling `font-size-beauty-startup-applied-p' after `window-setup-hook'."
+  ;; The init file can set the option after the library was loaded.
+  (fsb-measure--redirect-cache)
   (setq fsb-measure--watch-start (float-time)
         fsb-measure--settled-ticks 0
         fsb-measure--done nil)
@@ -337,9 +387,11 @@ Handles both bare library names and explicit paths such as
 
 (defun fsb-measure--install-package-precedence ()
   "Keep `FSB_MEASURE_PACKAGE_DIR' first when loading `font-size-beauty'.
-Stays active across deferred hooks, autoloads, `elpreload' (depth -50),
-and explicit `load' calls such as
-`(mapc \\='load (file-expand-wildcards \"~/.emacs.d/mylisps/*.el\"))'."
+Stays active across deferred hooks, `elpreload' (depth -50), and explicit
+`load' calls such as
+`(mapc \\='load (file-expand-wildcards \"~/.emacs.d/mylisps/*.el\"))'.
+An autoload does not call the advice; `fsb-measure--run-error' reports a
+copy that was loaded that way."
   (let ((pkg-dir (getenv "FSB_MEASURE_PACKAGE_DIR")))
     (when (and (stringp pkg-dir) (not (string-empty-p pkg-dir)))
       (advice-add 'require :before
@@ -406,8 +458,7 @@ user's original `early-init.el'."
     (setq user-init-file real-init)
     (when (file-readable-p real-init)
       (with-temp-buffer
-        (let ((coding-system-for-read 'utf-8))
-          (insert-file-contents real-init))
+        (insert-file-contents real-init)
         (eval-buffer (current-buffer) nil real-init nil t)))
     (fsb-measure--prepend-package-dir)))
 

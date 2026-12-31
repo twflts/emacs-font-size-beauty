@@ -4,8 +4,10 @@
 
 .DESCRIPTION
     Launches fresh Windows GUI Emacs processes with an isolated `--init-directory'
-    overlay so your live `~/.emacs.d/' is only read and never modified (the same
-    isolation strategy as elpreload's `scripts/eval-windows.ps1').  The tested
+    overlay.  The cache of this package, `eln-cache', `recentf', `savehist',
+    `saveplace', bookmarks and `tramp' are redirected.  Your init file itself runs
+    as usual: what it writes on its own (`custom-file', packages it installs) goes
+    to your live `~/.emacs.d/'.  The tested
     `font-size-beauty.el' and `font-size-beauty-diag.el' under `-PackageDir' take
     precedence on `load-path'.
 
@@ -101,6 +103,10 @@ if (-not (Test-Path (Join-Path $PackageDir "font-size-beauty.el"))) {
     throw "font-size-beauty.el not found under: $PackageDir"
 }
 
+if ($TimeoutSeconds -le $WaitApplySeconds) {
+    throw "-TimeoutSeconds ($TimeoutSeconds) must be larger than -WaitApplySeconds ($WaitApplySeconds)."
+}
+
 $EmacsCmd = Get-Command $EmacsPath -ErrorAction SilentlyContinue
 if ($null -eq $EmacsCmd) {
     throw "Emacs executable not found: $EmacsPath. Pass -EmacsPath with full path."
@@ -194,6 +200,8 @@ if ([string]::IsNullOrWhiteSpace($OutputDir)) {
     $OutputDir = Join-Path $env:TEMP "fsb-timings-$SafeLabel-$Stamp"
 }
 New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
+# .NET methods resolve a relative path from another directory than PowerShell.
+$OutputDir = (Resolve-Path $OutputDir).Path
 
 $OverlayDir = Join-Path $OutputDir "overlay"
 $StateDir   = Join-Path $OutputDir "emacs-state"
@@ -218,6 +226,11 @@ function Invoke-MeasureRun {
         [string]$JsonOut,
         [string]$DiagOut = ""
     )
+
+    # A file of an earlier measurement must not pass for the one of this run.
+    foreach ($old in @($JsonOut, $DiagOut)) {
+        if ($old -and (Test-Path $old)) { Remove-Item -Force $old }
+    }
 
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $EmacsExe
@@ -283,6 +296,13 @@ function Invoke-MeasureRun {
     if (-not $data.ok -or -not $data.startup_applied) {
         throw "Measurement failed (run=$RunName): $($data.error)"
     }
+    if (Get-OptionalProperty -Obj $data -Name "init_had_error") {
+        Write-Warning "init.el stopped with an error (run=$RunName); the settings after it are missing."
+    }
+    $diagError = Get-OptionalProperty -Obj $data -Name "diag_error"
+    if (-not [string]::IsNullOrWhiteSpace($diagError)) {
+        Write-Warning "The diagnostics failed (run=$RunName): $diagError"
+    }
 
     return [ordered]@{
         run_name   = $RunName
@@ -296,7 +316,7 @@ function Invoke-MeasureRun {
 Write-Host "=== font-size-beauty Windows apply timing measurement ==="
 Write-Host "Emacs      : $EmacsExe"
 Write-Host "PackageDir : $PackageDir"
-Write-Host "InitDir    : $SourceInitDir (read-only)"
+Write-Host "InitDir    : $SourceInitDir "
 Write-Host "OutputDir  : $OutputDir"
 Write-Host "Label      : $SafeLabel  (Warmup=$WarmupRuns, Runs=$Runs, ColdCache=$([bool]$ColdCache))"
 Write-Host ""
@@ -320,15 +340,15 @@ for ($i = 1; $i -le $Runs; $i++) {
     $firstTiming = if ($runTimings.Count -gt 0) { $runTimings[0] } else { $null }
     $firstMs = if ($null -ne $firstTiming) { Format-Ms $firstTiming.total_ms } else { "-" }
     $idleMs  = Format-Ms $res.data.timeline.schedule_to_first_start_ms
-    $cacheExists = Get-OptionalProperty -Obj $res.data -Name "cache_file_exists"
-    Write-Host ("  -> monitors={0}, startup_runs={1}, idle_wait={2} ms, first_apply={3} ms, cache={4}, timings_recorded={5}" -f `
+    $cacheExists = Get-OptionalProperty -Obj $res.data -Name "cache_at_start"
+    Write-Host ("  -> monitors={0}, startup_runs={1}, idle_wait={2} ms, first_apply={3} ms, warm_cache={4}, timings_recorded={5}" -f `
         $res.data.monitor_count, $res.data.timeline.startup_runs, $idleMs, $firstMs, $cacheExists, $runTimings.Count)
 }
 
 # Verify loaded library came from PackageDir.
 $firstData = $results[0].data
 $loadedLib = [string]$firstData.loaded_library
-$loadedFromPkg = $loadedLib.Replace('\', '/').ToLowerInvariant().StartsWith($pkgUnix.ToLowerInvariant())
+$loadedFromPkg = $loadedLib.Replace('\', '/').ToLowerInvariant().StartsWith($pkgUnix.TrimEnd('/').ToLowerInvariant() + '/')
 
 $stepKeys = @(
     "check-options",

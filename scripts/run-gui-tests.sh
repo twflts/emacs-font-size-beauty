@@ -6,7 +6,9 @@ set -eu
 root="$(cd "$(dirname "$0")/.." && pwd)"
 # The default result goes to a new private directory, so that two runs
 # do not share a file and no file of another user is overwritten.
-result="${1:-$(mktemp -d)/font-size-beauty-gui-tests.txt}"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+result="${1:-$work/font-size-beauty-gui-tests.txt}"
 rm -f "$result" "$result.progress"
 status=0
 FONT_SIZE_BEAUTY_RESULT="$result" \
@@ -22,4 +24,12 @@ cat "$result"
 # Fail when a test failed or the run itself raised an error.
 if grep -q -E '^(FAILED|ERROR)' "$result"; then
   exit 1
+fi
+if ! grep -q '^PASSED' "$result"; then
+  echo "ERROR no test passed (check FONT_SIZE_BEAUTY_TESTS)" >&2
+  exit 1
+fi
+skipped="$(grep -c '^SKIPPED' "$result" || true)"
+if [ "$skipped" -gt 0 ]; then
+  echo "WARNING $skipped tests skipped (missing fonts?)" >&2
 fi
