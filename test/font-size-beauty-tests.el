@@ -2541,11 +2541,15 @@ Those are full-width in such a font."
   (font-size-beauty-tests--with-gui
     (let ((font-size-beauty-fonts `((ascii ,font-size-beauty-tests--mono)
                                     (greek ,font-size-beauty-tests--mono)))
-          (before (face-attribute 'default :weight)))
+          (before (face-attribute 'default :weight))
+          (language current-language-environment))
       (cl-flet ((weight-of (string)
                   (font-get (font-at 0 nil string) :weight)))
         (unwind-protect
             (progn
+              ;; In a Japanese one Emacs prefers the default face to an
+              ;; added entry of the same family, whatever its weight.
+              (set-language-environment "English")
               ;; The weight of `ascii' alone: Greek keeps the weight that
               ;; the default face had.
               (setq font-size-beauty-weight '((ascii . bold)))
@@ -2564,6 +2568,7 @@ Those are full-width in such a font."
               (font-size-beauty-apply nil t)
               (should (eq 'bold (weight-of "a")))
               (should (eq 'bold (weight-of "α"))))
+          (set-language-environment language)
           (setq font-size-beauty-weight nil)
           (when font-size-beauty-mode
             (font-size-beauty-mode -1))
@@ -4432,6 +4437,62 @@ a segmentation fault here (Emacs 29.3 and 31.1), which fails the run."
         (should (= (* 2 (length string)) (string-width string)))
         (should (font-size-beauty-tests--columns-match-p string))))))
 
+(ert-deftest font-size-beauty-test-gui-wide-width-off-gives-letters-back ()
+  "Without `font-size-beauty-wide-width' the letters are one cell again."
+  (font-size-beauty-tests--with-languages
+    (cl-flet ((adjust (wide size)
+                (let ((font-size-beauty-wide-width wide)
+                      (font-size-beauty-size size))
+                  (font-size-beauty-apply nil t)
+                  (should-not font-size-beauty--last-error)
+                  (dolist (string '("Русский" "Ελλην" "×§±" "Ђорђе" "日本"))
+                    (ert-info (string :prefix "Text: ")
+                      (should (font-size-beauty-tests--columns-match-p
+                               string))))
+                  (should (font-size-beauty--draws-p
+                           font-size-beauty-tests--japanese '(?※ ?あ ?亜))))))
+      (adjust nil 18)
+      (adjust t 18)
+      (let ((font-size-beauty-cjk-fit 'pad))
+        (adjust nil 18))
+      (adjust t 18)
+      (adjust nil 18)
+      ;; Emacs keeps the fontset of each size: the one of 18 has the
+      ;; symbols again when the option is off.
+      (adjust t 18)
+      (adjust t 20)
+      (adjust nil 20)
+      (adjust nil 18)
+      ;; Nothing is set again while nothing changes.
+      (let ((font-size-beauty-size 18))
+        (should-not (font-size-beauty-tests--counting-fontsets
+                      (font-size-beauty-apply nil t))))
+      ;; The symbols follow the default fontset.
+      (set-fontset-font t ?※ (font-spec :family font-size-beauty-tests--mono2))
+      (when (font-has-char-p (find-font (font-spec
+                                         :family font-size-beauty-tests--mono2))
+                             ?※)
+        (should (font-size-beauty--draws-p font-size-beauty-tests--mono2
+                                           '(?※)))))))
+
+(ert-deftest font-size-beauty-test-gui-letters-come-back-from-japanese ()
+  "The letters get their font back when the language makes them narrow."
+  (skip-unless (find-font (font-spec :family font-size-beauty-tests--mono2)))
+  (font-size-beauty-tests--with-languages
+    ;; A font that the user has set for a script.
+    (set-fontset-font t 'greek
+                      (font-spec :family font-size-beauty-tests--mono2)
+                      nil 'prepend)
+    (dolist (language '("English" "Japanese" "English" "Japanese" "English"))
+      (set-language-environment language)
+      (font-size-beauty-apply nil t)
+      (should-not font-size-beauty--last-error))
+    (should (font-size-beauty-tests--columns-match-p "Русский"))
+    (should (font-size-beauty--draws-p font-size-beauty-tests--mono '(?Ж ?×)))
+    (should (font-size-beauty--draws-p font-size-beauty-tests--mono2
+                                       '(?Ω ?λ)))
+    (should-not font-size-beauty--given-letters)))
+
 (ert-deftest font-size-beauty-test-narrow-letters ()
   "The letters that are left out follow the width of the characters."
   (let ((font-size-beauty--cache (make-hash-table :test #'equal))
@@ -4445,9 +4506,20 @@ a segmentation fault here (Emacs 29.3 and 31.1), which fails the run."
           (should (left-out-p char)))
         ;; Two columns, a symbol, and ASCII.
         (dolist (char '(?Ω ?※ ?─ ?a))
-          (should-not (left-out-p char)))
-        (let ((font-size-beauty-wide-width t))
-          (should-not (font-size-beauty--narrow-letters)))))
+          (should-not (left-out-p char))))
+      ;; The table of `font-size-beauty-wide-width' does not count, but
+      ;; the one of the language environment below it does.
+      (let* ((language (copy-sequence char-width-table))
+             (char-width-table (make-char-table nil))
+             (font-size-beauty--width-table char-width-table))
+        (aset language ?Ж 1)
+        (aset language ?Ω 2)
+        (set-char-table-parent char-width-table language)
+        (dolist (char '(?Ж ?Ω))
+          (aset char-width-table char 2))
+        (should (left-out-p ?Ж))
+        (should-not (left-out-p ?Ω))
+        (should (= 2 (char-width ?Ж)))))
     (let ((others (font-size-beauty--japanese-other-chars)))
       (should (memq ?※ others))
       ;; The script targets cover these.

@@ -34,7 +34,7 @@ See [Quick Start](../README.md#quick-start) for `setq`, `use-package`, and `leaf
 `font-size-beauty-fonts` accepts four kinds of ROLE keys. Any omitted role leaves your existing configuration untouched.
 
 - `ascii`: sets the `default` face `:family` (globally and per frame). Read via `(face-attribute 'default :family)`. Used for ASCII and characters not covered by other roles.
-- `japanese`: configures fontsets (`set-fontset-font`) for scripts `kana`, `han`, and `cjk-misc`, plus charsets `japanese-jisx0208`, `japanese-jisx0212`, and `katakana-jisx0201`. The JIS charsets also hold Greek and Cyrillic letters and Latin-1 signs (such as `§` and `×`). Where their `char-width` is 1 (English, Russian, and similar language environments), they are left out and keep the default font, unless `font-size-beauty-wide-width` is enabled. Entries are first added with `prepend`. If `あ` or `亜` is still not drawn with the chosen family (observed on Windows), the package replaces the CJK radical, symbol, kana, ideograph (including planes 2 and 3), and full-width ranges directly. This check runs on every adjustment.
+- `japanese`: configures fontsets (`set-fontset-font`) for scripts `kana`, `han`, and `cjk-misc`, plus charsets `japanese-jisx0208`, `japanese-jisx0212`, and `katakana-jisx0201`. The JIS charsets also hold Greek and Cyrillic letters and Latin-1 signs (such as `§` and `×`). Where their `char-width` is 1 (English, Russian, and similar language environments), they are left out and keep the default font. Enable `font-size-beauty-wide-width` to make them two cells wide. Entries are first added with `prepend`. If `あ` or `亜` is still not drawn with the chosen family (observed on Windows), the package replaces the CJK radical, symbol, kana, ideograph (including planes 2 and 3), and full-width ranges directly. This check runs on every adjustment.
 - `emoji`: configures the `emoji` script fontset. If the representative character is not drawn with the chosen family, ranges are replaced just like script roles.
 - Script names (`hangul`, `han`, `cyrillic`, etc.): configures the fontset for any script known to `char-script-table`. See the next section.
 
@@ -242,7 +242,7 @@ When `font-size-beauty-emoji-adjust` is `t`, emoji that miss two cells at an int
 
 ### Ambiguous-Width Symbols
 
-Setting `font-size-beauty-wide-width` to `t` makes ambiguous-width symbols (`○`, `→`, `①`, etc.) two cells wide. Because it modifies `char-width-table` and `use-default-font-for-symbols`, it also affects terminal frames in the same Emacs process; disabling the mode restores both. Cannot be used with `font-size-beauty-cjk-fit` set to `'pad` (`user-error`).
+Setting `font-size-beauty-wide-width` to `t` makes ambiguous-width symbols (`○`, `→`, `①`, etc.) two cells wide. Because it modifies `char-width-table` and `use-default-font-for-symbols`, it also affects terminal frames in the same Emacs process; disabling the mode restores both. When you set the option back to `nil`, the next adjustment also restores the fonts of the symbols. Cannot be used with `font-size-beauty-cjk-fit` set to `'pad` (`user-error`).
 
 - `font-size-beauty-symbol-fallback-families`: candidate fallback font families for symbols missing from the main CJK font (used when `font-size-beauty-wide-width` is enabled).
 - `font-size-beauty-extra-wide-ranges`: additional character ranges treated as two cells wide.

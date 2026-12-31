@@ -37,7 +37,7 @@ font-size-beauty は、描画されるフォントの実際の幅を測って文
 `font-size-beauty-fonts` の役割（ROLE）と、参照する値は、次のとおりである。
 
 - `ascii`: デフォルトフェイスの `:family`（`(face-attribute 'default :family)`）
-- `japanese`: `set-fontset-font` のスクリプト `kana`・`han`・`cjk-misc` と、文字集合 `japanese-jisx0208`・`japanese-jisx0212`・`katakana-jisx0201`。JIS X 0208・0212 のギリシャ文字・キリル文字・ラテン文字と記号のうち、`char-width` が 1 の文字は除く（`font-size-beauty--narrow-letters`）。日本語フォントは、これらを 2 セルで描画し、桁とずれるためである。`font-size-beauty-wide-width` が有効なときは、除かない。確認と置き換えの対象の範囲は、`font-size-beauty--japanese-ranges`
+- `japanese`: `set-fontset-font` のスクリプト `kana`・`han`・`cjk-misc` と、文字集合 `japanese-jisx0208`・`japanese-jisx0212`・`katakana-jisx0201`。JIS X 0208・0212 のギリシャ文字・キリル文字・ラテン文字と記号のうち、`char-width` が 1 の文字は除く（`font-size-beauty--narrow-letters`）。日本語フォントは、これらを 2 セルで描画し、桁とずれるためである。`font-size-beauty-wide-width` の文字は、この役割ではなく、フレームのフォントセットに設定する。確認と置き換えの対象の範囲は、`font-size-beauty--japanese-ranges`
 - `emoji`: スクリプト `emoji`。確認と置き換えは、スクリプト名と同じ方法で行う
 - スクリプト名: `char-script-table` に載っているスクリプト（`font-size-beauty--role-p`）。ハングル（`hangul`）・タイ語（`thai`）・キリル文字（`cyrillic`）などである。置き換えの範囲は、`char-script-table` から求め、ASCII の範囲は含めない（デフォルトフェイスが描画する ASCII に、フォントセットの範囲が及ぶと、フェイスのフォントを置き換えてしまうため。`font-size-beauty--script-ranges`）。確認の文字は、`script-representative-chars` の最初の文字（ベクタの場合は最初の要素）である。代表の文字が無いスクリプトと、ASCII の文字（`latin`）は、確認と置き換えを行わず、`prepend` の追加だけを行う
 
@@ -203,6 +203,8 @@ OS の拡大率が、画面の密度に合っていない場合（Linux のノ�
 - `pad` の補正の対象を、フォントのファミリと大きさの組で持ち、組が無い大きさは、同じファミリの組から、大きさに比例して求める: 合成の関数が、描画するフォントの大きさを知る手段は、その組だけである。調整したフレームの組は、2 セルの幅を持つ（大きさの違うフレームの組は、積み重ねる）。`text-scale` や `:height` を変えたフェイスは、別の大きさのフォントで描画されるため、比例で求めて補正する（丸めのため、1 文字あたり最大 1 px ずれる。実測は、Emacs 29.3・31.1 で、4 段階の `text-scale` のうち 3 段階が一致し、1 段階が 1 px のずれ。倍率の方式でも、同じずれがある）。ファミリが対象でないフォント（フォールバックなど）は、補正しない
 - 高さをフレーム単位で設定する: モニタごとに高さが異なるため。この副作用として、`reconsider-frame-fonts` で失われるため、advice で再調整する
 - 曖昧幅の記号のフォントセットの割り当てを、追加ではなく置き換えにする: 再実行しても、エントリが増えない
+- `font-size-beauty-wide-width` を無効にしたとき、記号の割り当てを、存在しないファミリに置き換える（`font-size-beauty--unassign`）: フォントセットのエントリは削除できない。Emacs は、一致するフォントがないエントリの次に、既定のフォントセットを調べる。このため、後から変えた役割にも従う。フォントセットは、フォントと大きさごとに残るため、設定した文字をフォントセットの名前ごとに記録し、そのフォントセットを次に使う調整で置き換える
+- 言語環境の変更で `japanese` の対象から外れた文字は、対象にする前の先頭のフォントを、既定のフォントセットの先頭に加えて戻す（`font-size-beauty--given-letters`）: 利用者が設定したフォントを保つ。先頭のフォントは `fontset-info` で調べる。`fontset-font` は、ファミリだけを指定したエントリを返さない
 - フォントの大きさを、専用のバッファで調べる（`font-size-beauty--default-pixel-size`）: `face-font` は、現在のバッファの表示の変更（`text-scale-mode`、`buffer-face-mode` の `face-remapping-alist`）に従う。選択中のウィンドウのバッファが拡大表示中のとき、調整が、そのバッファのフォントを、フレームのフォントと取り違える（修正前は、15 px のフレームが 9 px に縮んだ）
 - 他のパッケージとの繰り返しを、頻度の制限で止める: 他のパッケージが、調整のたびに、デフォルトフェイスを設定し直すと、調整と設定の繰り返しが、止まらない（修正前は、5 秒に 25 回）。10 秒間に 5 回に達すると、次の調整を 10 秒後に延ばす。繰り返しの原因（他のパッケージ）は、検出できず、直せないため、頻度を抑える
 - 新しいフレームは、`after-make-frame-functions` だけで調整する: Emacs は、フレームの作成中に、デフォルトフェイスの属性を設定する（`default-frame-alist` の `font` など）。その呼び出しで再調整を予約すると、作成の直後の調整と重複する。調整済みでないフレームへの設定は、予約しない
@@ -268,7 +270,7 @@ Lisp 側から公開 API（`set-fontset-font`・`clear-face-cache`・`font-at`�
 - ターミナルのフレーム: 何もしない
 - `desktop-save-mode` などが、フレームのパラメータを保存する: 高さやファミリの記録は、そのセッションだけの値のため、`frameset-filter-alist` で保存と復元から除く
 - 言語環境の変更（`set-language-environment`）で、`char-width-table` が置き換わる: `set-language-environment-hook` で再調整を予約し、曖昧幅の記号の表を載せ直す
-- 無効化: 対象は、調整の対象のフレーム（子フレームを除く）である。倍率・補正（絵文字と `pad`）・合成の規則（他のパッケージが変えた文字を除く）・フック・advice・文字幅の表・高さ・`:family` を、有効化する前の状態に戻す。戻せない項目は、`ascii` 以外の役割と、曖昧幅の記号のフォントセットの設定である（フォントセットに残る）
+- 無効化: 対象は、調整の対象のフレーム（子フレームを除く）である。倍率・補正（絵文字と `pad`）・合成の規則（他のパッケージが変えた文字を除く）・フック・advice・文字幅の表・高さ・`:family` を、有効化する前の状態に戻す。戻さない項目は、`ascii` 以外の役割と、曖昧幅の記号のフォントセットの設定である（フォントセットに残る）
 
 
 ## 未決事項

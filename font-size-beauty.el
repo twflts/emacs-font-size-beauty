@@ -108,6 +108,7 @@
 (defvar use-default-font-for-symbols)
 (defvar frameset-filter-alist)
 (declare-function font-info "font.c" (name &optional frame))
+(declare-function fontset-info "fontset.c" (fontset &optional frame))
 (declare-function set-fontset-font "fontset.c"
                   (name target font-spec &optional frame add))
 
@@ -345,6 +346,14 @@ Set to nil to disable persistent caching across Emacs sessions.
 (defvar font-size-beauty--applied-letters nil
   "The ranges that the `japanese' role left out when it was set.
 See `font-size-beauty--narrow-letters'.")
+
+(defvar font-size-beauty--given-letters nil
+  "The letters that the `japanese' role has now, as (CHAR . PATTERN).
+PATTERN is the first font pattern that the default fontset had for CHAR
+before.")
+
+(defvar font-size-beauty--assigned (make-hash-table :test #'equal)
+  "The characters that `font-size-beauty--assign' has set, by fontset name.")
 
 (defvar font-size-beauty--applied-weights nil
   "The weights set in the fontsets by role, as ((ROLE . WEIGHT)).")
@@ -1114,28 +1123,51 @@ Those are the letters and symbols of `japanese-jisx0208' and
 The JIS charsets hold Greek and Cyrillic letters and signs of Latin-1,
 and a Japanese font draws them two cells wide.  That is right only
 where they count as two columns: in a Japanese, Chinese or Korean
-language environment, and with `font-size-beauty-wide-width'."
-  (unless font-size-beauty-wide-width
+language environment.  The width table of `font-size-beauty-wide-width'
+does not count: that option sets its characters in the fontset of the
+frame."
+  (let ((char-width-table
+         (if (and font-size-beauty--width-table
+                  (eq char-width-table font-size-beauty--width-table))
+             (char-table-parent char-width-table)
+           char-width-table)))
     (font-size-beauty--ranges
      (cl-remove-if-not
       (lambda (char)
-        (and (memq (aref char-script-table char) '(latin greek cyrillic))
+        (and (font-size-beauty--letter-p char)
              (eql (char-width char) 1)))
       (font-size-beauty--japanese-other-chars)))))
 
+(defun font-size-beauty--letter-p (char)
+  "Return non-nil if CHAR is of a script that one-cell fonts have too."
+  (memq (aref char-script-table char) '(latin greek cyrillic)))
+
 (defun font-size-beauty--set-japanese (spec letters)
   "Set the fontset targets of the `japanese' role to SPEC.
-LETTERS are the ranges to leave out."
-  (dolist (target (append
-                   font-size-beauty--japanese-targets
-                   (font-size-beauty--ranges
-                    (cl-remove-if
-                     (lambda (char)
-                       (cl-some (lambda (range)
-                                  (<= (car range) char (cdr range)))
-                                letters))
-                     (font-size-beauty--japanese-other-chars)))))
-    (set-fontset-font t target spec nil 'prepend)))
+LETTERS are the ranges to leave out.  Those of them that the role had
+until now get their former font back, in front of the role: an entry
+of a fontset cannot be removed."
+  (cl-flet ((left-out-p (char)
+              (cl-some (lambda (range) (<= (car range) char (cdr range)))
+                       letters)))
+    (let ((chars (cl-remove-if #'left-out-p
+                               (font-size-beauty--japanese-other-chars)))
+          (info (fontset-info t))
+          kept)
+      (dolist (entry font-size-beauty--given-letters)
+        (if (left-out-p (car entry))
+            (set-fontset-font t (car entry) (font-spec :name (cdr entry))
+                              nil 'prepend)
+          (push entry kept)))
+      (dolist (char chars)
+        (when (and (font-size-beauty--letter-p char) (not (assq char kept)))
+          (push (cons char (or (caar (aref info char))
+                               "-*-*-*-*-*-*-*-*-*-*-*-*-iso10646-1"))
+                kept)))
+      (setq font-size-beauty--given-letters kept)
+      (dolist (target (append font-size-beauty--japanese-targets
+                              (font-size-beauty--ranges chars)))
+        (set-fontset-font t target spec nil 'prepend)))))
 
 (defconst font-size-beauty--japanese-ranges
   '((#x2e80 . #x2fdf) (#x3000 . #x30ff) (#x31f0 . #x31ff)
@@ -2477,7 +2509,28 @@ does not pile up entries."
     (dolist (range ranges)
       (set-fontset-font nil range spec))
     (when ranges
+      (let ((fontset (face-attribute 'default :fontset)))
+        (puthash fontset
+                 (cl-union chars
+                           (gethash fontset font-size-beauty--assigned))
+                 font-size-beauty--assigned))
       (font-size-beauty--mark-ns-face-dirty))))
+
+(defun font-size-beauty--unassign ()
+  "Make the default fontset decide the fonts of the symbols again.
+An entry of `font-size-beauty--assign' cannot be removed, so it is
+replaced with a font that does not exist: Emacs then goes on to the
+default fontset.  Emacs keeps the fontset of each font and size, with
+its entries, so this is done when the selected frame uses it again."
+  (let* ((fontset (face-attribute 'default :fontset))
+         (chars (gethash fontset font-size-beauty--assigned)))
+    (when chars
+      (dolist (range (font-size-beauty--ranges chars))
+        (set-fontset-font nil range
+                          (font-spec :family "font-size-beauty-none")))
+      (remhash fontset font-size-beauty--assigned)
+      (font-size-beauty--mark-ns-face-dirty)
+      (font-size-beauty--refresh))))
 
 (defun font-size-beauty--font-covered-chars (font chars)
   "Return the subset of CHARS that FONT has glyphs for, or nil if unavailable.
@@ -2877,6 +2930,7 @@ frame parameter `font-size-beauty-result' and in
                              ((and font-size-beauty-wide-width main)
                               (font-size-beauty--wide-symbols ascii main))
                              (t (font-size-beauty--uninstall-width-table)
+                                (font-size-beauty--unassign)
                                 nil)))
                            (_ (record-step :wide-symbols t5))
                            ;; After the width table: the rules go to the

@@ -36,7 +36,7 @@ Emacs はフォントサイズを pt 単位（`:height` は 1/10 pt）で指定�
 `font-size-beauty-fonts` に指定できる ROLE（役割）は 4 種類ある。省略した役割は利用者の既存設定のまま維持される。
 
 - `ascii`: デフォルトフェイスの `:family`（グローバルと各フレーム）。参照値は `(face-attribute 'default :family)`。半角英数字と、他の ROLE が受け持たない文字に使われる
-- `japanese`: かな・漢字・CJK 記号のフォントセット（`set-fontset-font`）。対象はスクリプト `kana`・`han`・`cjk-misc` と文字集合 `japanese-jisx0208`・`japanese-jisx0212`・`katakana-jisx0201`。JIS の文字集合に含まれるギリシャ文字・キリル文字・Latin-1 の記号（`§`・`×` など）は、`char-width` が 1 の言語環境（英語・ロシア語など）では対象から除き、デフォルトフォントのままにする（`font-size-beauty-wide-width` が有効なときは除かない）。まず `prepend` で追加し、`あ`・`亜` が指定フォントで描画されない場合（Windows 実機で確認）は、CJK の部首・記号・かな・漢字（面 2・面 3 を含む）・全角形の範囲を置き換えで設定する。この確認は調整のたびに行う
+- `japanese`: かな・漢字・CJK 記号のフォントセット（`set-fontset-font`）。対象はスクリプト `kana`・`han`・`cjk-misc` と文字集合 `japanese-jisx0208`・`japanese-jisx0212`・`katakana-jisx0201`。JIS の文字集合に含まれるギリシャ文字・キリル文字・Latin-1 の記号（`§`・`×` など）は、`char-width` が 1 の言語環境（英語・ロシア語など）では対象から除き、デフォルトフォントのままにする（2 セルにするには `font-size-beauty-wide-width` を有効にする）。まず `prepend` で追加し、`あ`・`亜` が指定フォントで描画されない場合（Windows 実機で確認）は、CJK の部首・記号・かな・漢字（面 2・面 3 を含む）・全角形の範囲を置き換えで設定する。この確認は調整のたびに行う
 - `emoji`: スクリプト `emoji` のフォントセット。代表文字が指定フォントで描画されない場合は、スクリプト名の役割と同様に範囲を置き換える
 - スクリプト名（`hangul`・`han`・`cyrillic` など）: そのスクリプトのフォントセット。参照元は `char-script-table`。詳細は次節を参照する
 
@@ -244,7 +244,7 @@ Emacs はフォントサイズを pt 単位（`:height` は 1/10 pt）で指定�
 
 ### 曖昧幅の記号
 
-`font-size-beauty-wide-width` を有効にすると、曖昧幅の記号（`○`・`→`・`①` など）を 2 セル幅にする。`char-width-table` と `use-default-font-for-symbols` を変更するためターミナルのフレームにも影響し、無効化すると元に戻る。`font-size-beauty-cjk-fit` が `pad` のときは使用できない（`user-error`）。
+`font-size-beauty-wide-width` を有効にすると、曖昧幅の記号（`○`・`→`・`①` など）を 2 セル幅にする。`char-width-table` と `use-default-font-for-symbols` を変更するためターミナルのフレームにも影響し、無効化すると元に戻る。オプションを `nil` に戻すと、次の調整で、記号のフォントも元に戻る。`font-size-beauty-cjk-fit` が `pad` のときは使用できない（`user-error`）。
 
 - `font-size-beauty-symbol-fallback-families`: メインフォントにない記号を描画するフォント候補（`font-size-beauty-wide-width` 有効時に使用）
 - `font-size-beauty-extra-wide-ranges`: 2 セル幅にする文字範囲の追加分
