@@ -3400,6 +3400,7 @@ Those are full-width in such a font."
               ((symbol-function 'font-size-beauty--set-height) (lambda (_) 100))
               ((symbol-function 'font-size-beauty--font-at) (lambda (_) nil))
               ((symbol-function 'font-size-beauty--font-family) (lambda (_) "F"))
+              ((symbol-function 'font-size-beauty--refresh) #'ignore)
               ((symbol-function 'font-size-beauty--targets) (lambda (_) nil))
               ((symbol-function 'font-size-beauty--rescale) (lambda (_ _) nil))
               ((symbol-function 'font-size-beauty--main-family) (lambda () nil))
@@ -3500,6 +3501,7 @@ Those are full-width in such a font."
                (lambda (_) (if fail-height (error "boom") 100)))
               ((symbol-function 'font-size-beauty--font-at) (lambda (_) nil))
               ((symbol-function 'font-size-beauty--font-family) (lambda (_) "F"))
+              ((symbol-function 'font-size-beauty--refresh) #'ignore)
               ((symbol-function 'font-size-beauty--targets) (lambda (_) nil))
               ((symbol-function 'font-size-beauty--rescale) (lambda (_ _) nil))
               ((symbol-function 'font-size-beauty--main-family) (lambda () nil))
@@ -3595,6 +3597,7 @@ Those are full-width in such a font."
                   ((symbol-function 'font-size-beauty--set-height) (lambda (_) 100))
                   ((symbol-function 'font-size-beauty--font-at) (lambda (_) nil))
                   ((symbol-function 'font-size-beauty--font-family) (lambda (_) "F"))
+                  ((symbol-function 'font-size-beauty--refresh) #'ignore)
                   ((symbol-function 'font-size-beauty--targets) (lambda (_) nil))
                   ((symbol-function 'font-size-beauty--rescale) (lambda (_ _) nil))
                   ((symbol-function 'font-size-beauty--main-family) (lambda () nil))
@@ -4738,6 +4741,32 @@ The language environment must not matter."
         (should-not (font-size-beauty-tests--counting-fontsets
                       (font-size-beauty--take-over-weight
                        'japanese family '(?あ) '((#x3040 . #x309f)))))))))
+
+(ert-deftest font-size-beauty-test-gui-font-chosen-anew-is-fitted ()
+  "The font that Emacs chooses at the first refresh is the one to fit.
+Emacs does so for a character without an entry in the fontset.  Which
+fonts are installed decides if it happens, so it is imitated here."
+  (font-size-beauty-tests--with-gui
+    (let ((font-size-beauty-probe-strings '("あ"))
+          (font-at (symbol-function 'font-size-beauty--font-at))
+          (refresh (symbol-function 'font-size-beauty--refresh))
+          (refreshed nil))
+      (cl-letf (((symbol-function 'font-size-beauty--refresh)
+                 (lambda () (setq refreshed t) (funcall refresh)))
+                ((symbol-function 'font-size-beauty--font-at)
+                 (lambda (string)
+                   (funcall font-at (if (and (not refreshed)
+                                             (equal string "あ"))
+                                        "😀"
+                                      string)))))
+        ;; Measure first, then take the ratios from the cache.
+        (dotimes (_ 2)
+          (setq refreshed nil)
+          (font-size-beauty-apply nil t)
+          (should-not font-size-beauty--last-error)
+          (should (member font-size-beauty-tests--japanese
+                          (plist-get font-size-beauty-last-result :targets)))
+          (should (= 1.0 (font-size-beauty-tests--ratio "あ"))))))))
 
 (ert-deftest font-size-beauty-test-gui-error-of-every-probe-string ()
   "A font that fits one probe string but not another is reported."

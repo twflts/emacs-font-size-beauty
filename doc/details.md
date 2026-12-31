@@ -390,7 +390,7 @@ For example, `:height` 105 (10.5 pt) renders at 10, 14, 17, 21, and 28 px at `Xf
 
 ### Rescale Ratio Calculation (`face-font-rescale-alist`)
 
-For each font drawing a string in `font-size-beauty-probe-strings` (excluding the default font's family), the ratio is computed in two stages:
+For each font drawing a string in `font-size-beauty-probe-strings` (excluding the default font's family), the ratio is computed in two stages. For a character without a configured font, Emacs can choose another font at the first recalculation after the default font changes, so the package looks up the drawing fonts after a recalculation.
 
 1. Initial estimate (at 8x size): to minimize integer-pixel rounding error, `"a"` (`cell8`) and the sample string (`width`) are measured with `string-pixel-width` at `:height 8.0`, giving `estimate = (2 * cell8) / width`.
 2. Real-size search: starting from `estimate`, the package steps up and down in increments equivalent to 0.5 px (`±k * (0.5 / base)`, where `base` is the default font's pixel size), measuring real-size `string-pixel-width` to minimize `|width - 2 * cell|` (`cell` is the real-size width of `"a"`).

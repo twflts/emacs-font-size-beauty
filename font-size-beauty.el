@@ -2969,6 +2969,13 @@ frame parameter `font-size-beauty-result' and in
                            (t4 (float-time))
                            (ascii (font-size-beauty--font-family
                                    (font-size-beauty--font-at "a")))
+                           ;; For a character without an entry in the
+                           ;; fontset, Emacs can choose another font at the
+                           ;; first refresh after a change of the default
+                           ;; font (seen with Emacs 29.3, not traced).
+                           ;; Refresh first, or the ratio would be measured
+                           ;; and cached for a font that is not drawn.
+                           (_ (font-size-beauty--refresh))
                            (targets (font-size-beauty--targets ascii))
                            (errors (font-size-beauty--rescale ascii targets))
                            (_ (record-step :rescale t4))
