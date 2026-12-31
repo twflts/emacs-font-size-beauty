@@ -2449,8 +2449,15 @@ Those are full-width in such a font."
             (font-size-beauty-mode -1)
             (should (equal before-global (face-attribute 'default :weight t)))
             (should (equal before-frame (face-attribute 'default :weight)))
-            (should (equal before-global
-                           (face-attribute 'default :weight second))))
+            ;; A weight that is not specified comes from the older frame.
+            (should (equal (if (eq before-global 'unspecified)
+                               before-frame
+                             before-global)
+                           (face-attribute 'default :weight second)))
+            (should (eq 'regular
+                        (with-selected-frame second
+                          (font-get (font-size-beauty--font-at "a")
+                                    :weight)))))
         (when font-size-beauty-mode
           (font-size-beauty-mode -1))
         (when (frame-live-p second)

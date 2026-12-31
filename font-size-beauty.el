@@ -1557,17 +1557,26 @@ changed, and a weight set earlier is given back."
 (defun font-size-beauty--restore-weight ()
   "Give the default face the weight it had before this library set it."
   (unless (eq font-size-beauty--saved-weight 'unset)
-    (set-face-attribute 'default t :weight font-size-beauty--saved-weight)
-    (font-size-beauty--mark-ns-face-dirty t)
-    (dolist (frame (frame-list))
-      (when (font-size-beauty--adjusted-frame-p frame)
-        ;; A frame made while the weight was set has none of its own.
-        (set-face-attribute
-         'default frame :weight
-         (or (frame-parameter frame 'font-size-beauty-saved-weight)
-             font-size-beauty--saved-weight))
-        (font-size-beauty--mark-ns-face-dirty frame))
-      (set-frame-parameter frame 'font-size-beauty-saved-weight nil)))
+    (let ((fallback (or (cl-some (lambda (frame)
+                                   (frame-parameter
+                                    frame 'font-size-beauty-saved-weight))
+                                 (frame-list))
+                        'regular)))
+      (set-face-attribute 'default t :weight font-size-beauty--saved-weight)
+      (font-size-beauty--mark-ns-face-dirty t)
+      (dolist (frame (frame-list))
+        (when (font-size-beauty--adjusted-frame-p frame)
+          ;; A frame made while the weight was set has none of its own.  It
+          ;; gets the one for new frames, or that of an older frame: Emacs
+          ;; takes an unspecified weight from the font, which is ours.
+          (set-face-attribute
+           'default frame :weight
+           (or (frame-parameter frame 'font-size-beauty-saved-weight)
+               (and (not (eq font-size-beauty--saved-weight 'unspecified))
+                    font-size-beauty--saved-weight)
+               fallback))
+          (font-size-beauty--mark-ns-face-dirty frame))
+        (set-frame-parameter frame 'font-size-beauty-saved-weight nil))))
   (setq font-size-beauty--saved-weight 'unset))
 
 (defun font-size-beauty--apply-fonts ()
