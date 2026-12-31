@@ -304,8 +304,9 @@ powershell -ExecutionPolicy Bypass -File scripts\run-gui-tests.ps1
 
 - 必須のフォントがない環境では、全てスキップする。そのほかのフォントがない場合は、使うテストだけをスキップする
 - Windows のフォントは、標準で含まれるものだけを使う。追加の導入は不要である
-- 言語と文字ごとのテスト（`zlast-font-` で始まる）は、[Windows 11 のフォント一覧](https://learn.microsoft.com/typography/fonts/windows_11_font_list)の基本フォントを使う。Windows 10 では、Cascadia Code と Cascadia Mono のテストをスキップする
+- 言語と文字ごとのテスト（名前に `language-font-` を含む）は、[Windows 11 のフォント一覧](https://learn.microsoft.com/typography/fonts/windows_11_font_list)の基本フォントを使う。Windows 10 では、Cascadia Code と Cascadia Mono のテストをスキップする
 - Linux で言語と文字ごとのテストをすべて実行するには、Ubuntu の `fonts-noto-core`・`fonts-noto-cjk`・`fonts-hanazono`・`fonts-arphic-uming`・`fonts-cascadia-code` なども必要である。使うフォントは、テストの表（`font-size-beauty-tests--define-font-tests`）に示す
+- テストは互いに独立しており、順序によらず同じ結果になる。環境変数 `FONT_SIZE_BEAUTY_SEED` に任意の文字列を指定すると、その文字列で決まる順序で実行する
 - どちらのスクリプトも、スキップの件数を警告として表示し、成功したテストが 1 件もなければ失敗とする
 
 

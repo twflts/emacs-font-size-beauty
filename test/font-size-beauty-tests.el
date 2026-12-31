@@ -52,6 +52,12 @@ returned as it is, so that the tests find it missing."
   (font-size-beauty-tests--family "WenQuanYi Zen Hei Mono" "Malgun Gothic")
   "A font with Hangul.")
 
+(defconst font-size-beauty-tests--jamo
+  (if (find-font (font-spec :family "Noto Sans CJK KR"))
+      "Noto Sans CJK KR"
+    font-size-beauty-tests--hangul)
+  "A font with Hangul, and with the conjoining jamo if there is one.")
+
 (defconst font-size-beauty-tests--emoji
   (font-size-beauty-tests--family "Noto Color Emoji" "Segoe UI Emoji")
   "The emoji font.")
@@ -64,12 +70,51 @@ returned as it is, so that the tests find it missing."
                        font-size-beauty-tests--japanese
                        font-size-beauty-tests--emoji))))
 
+(defun font-size-beauty-tests--reset-fontsets ()
+  "Give the fontsets the entries that a new Emacs has.
+All tests share the default fontset, and Emacs uses the fontset of a font
+again when a frame returns to that font, so entries would add up."
+  (create-default-fontset)
+  (dolist (fontset (fontset-list))
+    (when (string-match-p "-fontset-\\(?:startup\\|auto[0-9]+\\)\\'" fontset)
+      ;; Emacs makes them with these entries (`fontset_from_font').  The
+      ;; range of ASCII is left out: setting it replaces the main font.
+      (let ((spec (font-spec :registry "iso10646-1")))
+        (new-fontset fontset nil)
+        (dolist (range (font-size-beauty--script-ranges 'latin))
+          (when (>= (cdr range) #x80)
+            (set-fontset-font fontset (cons (max #x80 (car range)) (cdr range))
+                              spec)))
+        (set-fontset-font fontset nil spec)))))
+
+(defconst font-size-beauty-tests--initial-weights
+  (list (face-attribute 'default :weight) (face-attribute 'default :weight t))
+  "The weights of the frame and of new frames before any test ran.")
+
+(defconst font-size-beauty-tests--initial-ratios
+  (copy-tree face-font-rescale-alist)
+  "The rescale ratios before any test ran.")
+
 (defun font-size-beauty-tests--setup (&optional height)
-  "Set the fonts the way an init file does, with HEIGHT (default 105)."
+  "Set the fonts the way an init file does, with HEIGHT (default 105).
+Nothing that an earlier test left behind counts."
+  (font-size-beauty--disable)
+  (dolist (frame (frame-list))
+    (dolist (parameter font-size-beauty--frame-parameters)
+      (set-frame-parameter frame parameter nil)))
+  ;; What the library remembers about the entries of the fontsets.
+  (setq font-size-beauty--given-letters nil)
+  (clrhash font-size-beauty--assigned)
+  (setq face-font-rescale-alist
+        (copy-tree font-size-beauty-tests--initial-ratios))
+  ;; Before the height, which Emacs takes from the font again here.
+  (font-size-beauty-tests--reset-fontsets)
+  (cl-mapc (lambda (frame weight)
+             (set-face-attribute 'default frame :weight weight))
+           (list (selected-frame) t)
+           font-size-beauty-tests--initial-weights)
   (set-face-attribute 'default nil :family font-size-beauty-tests--mono
                       :height (or height 105))
-  ;; The tests of the `japanese' role add entries to the default fontset,
-  ;; which every test shares; start each test from the same entries.
   (set-fontset-font t '(#x2000 . #x2bff)
                     (font-spec :family font-size-beauty-tests--japanese))
   (dolist (target font-size-beauty--japanese-targets)
@@ -78,6 +123,10 @@ returned as it is, so that the tests find it missing."
   (set-fontset-font t 'kana
                     (font-spec :family font-size-beauty-tests--japanese))
   (set-fontset-font t 'han (font-spec :family font-size-beauty-tests--japanese))
+  ;; Without this, Emacs looks for a font of its own, and the first choice
+  ;; of a new Emacs is another one than the later ones.
+  (set-fontset-font t 'hangul
+                    (font-spec :family font-size-beauty-tests--jamo))
   (set-fontset-font t 'emoji (font-spec :family font-size-beauty-tests--emoji)
                     nil 'prepend)
   (clrhash font-size-beauty--cache))
@@ -106,6 +155,14 @@ is set to; the tests of the scale use the real function."
                   (lambda (&rest _) 1.0)))
          (font-size-beauty-tests--setup)
          ,@body))))
+
+(defun font-size-beauty-tests--hangul-drawn-p ()
+  "Return non-nil if some font draws Hangul, syllables and jamo.
+For tests that leave the choice of that font to Emacs."
+  (cl-every (lambda (string)
+              (let ((font (font-size-beauty--font-at string)))
+                (and font (font-has-char-p font (aref string 0)))))
+            '("한" "\u1112")))
 
 (defun font-size-beauty-tests--ratio (string)
   "Return the width of STRING in pixels over two ASCII cells."
@@ -650,7 +707,7 @@ Emacs sets the faces of each new frame, child frames included."
 (ert-deftest font-size-beauty-test-gui-rescale-keys-match-font ()
   "The rescale keys match the name of the font that draws the string."
   (font-size-beauty-tests--with-gui
-    (let* ((font (font-at 0 nil "あ"))
+    (let* ((font (font-size-beauty--font-at "あ"))
            (keys (font-size-beauty--rescale-keys-for font)))
       (should (string-match-p (car keys) (font-xlfd-name font)))
       (should (font-match-p (cadr keys) font)))))
@@ -659,7 +716,8 @@ Emacs sets the faces of each new frame, child frames included."
   "A font spec key alone makes a rescale ratio effective."
   (font-size-beauty-tests--with-gui
     (font-size-beauty-apply nil t)
-    (let* ((keys (font-size-beauty--rescale-keys-for (font-at 0 nil "あ")))
+    (let* ((keys (font-size-beauty--rescale-keys-for
+                  (font-size-beauty--font-at "あ")))
            (spec (cadr keys)))
       (setq face-font-rescale-alist nil)
       (font-size-beauty--refresh)
@@ -944,6 +1002,7 @@ single character does too: it is put in the middle of the advance."
 (ert-deftest font-size-beauty-test-gui-pad-keeps-the-size-and-widens-the-advance ()
   "The glyphs keep the size of the default font; their advance is two cells."
   (font-size-beauty-tests--with-gui
+    (skip-unless (font-size-beauty-tests--hangul-drawn-p))
     (font-size-beauty-tests--with-pad
       (font-size-beauty-apply nil t)
       (let ((cell (string-pixel-width "a"))
@@ -1101,7 +1160,7 @@ wide for `string-width'."
           (clrhash font-size-beauty--cache)
           (font-size-beauty-apply nil t)
           (let* ((cell (string-pixel-width "a"))
-                 (default (font-at 0 nil "a"))
+                 (default (font-size-beauty--font-at "a"))
                  (symbols (list ?○ ?─ ?│ ?┼ ?→ ?★ ?① ?※ ?■))
                  (own (cl-remove-if-not
                        (lambda (char) (font-has-char-p default char))
@@ -1163,16 +1222,41 @@ makes them one cell, but `pad' keeps the size, so it widens them."
                        (font-size-beauty-tests--width-of string)))))
         (font-size-beauty--uninstall-pad-composition)))))
 
+(defun font-size-beauty-tests--shaped-advance (string font)
+  "Return the advance in pixels that Emacs gives STRING, shaped with FONT.
+The rules of `composition-function-table' have no part in it."
+  (let* ((gstring (composition-get-gstring 0 (length string) font string))
+         (shaped (font-shape-gstring gstring nil))
+         (advance 0))
+    ;; Emacs keeps the record of the characters and would use it again.
+    (font-size-beauty--clear-composition-cache)
+    (dotimes (i (if shaped (lgstring-glyph-len shaped) 0))
+      (when-let ((glyph (lgstring-glyph shaped i)))
+        (cl-incf advance (if (lglyph-adjustment glyph)
+                             (aref (lglyph-adjustment glyph) 2)
+                           (lglyph-width glyph)))))
+    advance))
+
 (defun font-size-beauty-tests--cluster-p (string)
-  "Return non-nil if a CJK font can draw STRING as one cluster.
-It needs the glyph of the mark too, except for a variation selector."
+  "Return non-nil if a fitted CJK font can draw STRING as one cluster.
+Only the fonts that draw a probe string are fitted.  The font needs the
+glyph of the mark too, except for a variation selector.
+After many fonts, Emacs can shape a cluster with the advance of a larger
+size of its font (bug 4 of doc/emacs-bugs.md); it does not count then."
   (let ((font (font-size-beauty--font-at string))
         (mark (aref string (1- (length string)))))
     (and font
          (not (equal font-size-beauty-tests--emoji
                      (font-size-beauty--font-family font)))
+         (cl-some (lambda (probe)
+                    (equal (font-size-beauty--font-family font)
+                           (font-size-beauty--font-family
+                            (font-size-beauty--font-at probe))))
+                  font-size-beauty-probe-strings)
          (or (<= #xfe00 mark #xfe0f)
-             (font-has-char-p font mark)))))
+             (font-has-char-p font mark))
+         (<= (font-size-beauty-tests--shaped-advance string font)
+             (* 2 (string-pixel-width "a"))))))
 
 (ert-deftest font-size-beauty-test-gui-pad-keeps-the-clusters-together ()
   "A character with a combining mark is one cluster, two cells wide.
@@ -1181,6 +1265,7 @@ alone would take the base and leave the mark on its own: the decomposed
 names of macOS (kana with the mark of voicing, Hangul written in jamo)
 and the emoji presentation of a character of width 2."
   (font-size-beauty-tests--with-gui
+    (skip-unless (font-size-beauty-tests--hangul-drawn-p))
     (font-size-beauty-tests--with-pad
       (font-size-beauty-apply nil t)
       (let ((cell (string-pixel-width "a")))
@@ -1213,8 +1298,10 @@ as a character of its own."
       ;; No font is padded now, as with a font that is not in the targets.
       (let ((font-size-beauty--pad-paused t))
         (clear-composition-cache)
-        (dolist (string (list (string ?か #x3099) (string ?カ #x309a)
-                              (string #x1112 #x1161 #x11ab)))
+        (dolist (string (append
+                         (list (string ?か #x3099) (string ?カ #x309a))
+                         (when (font-size-beauty-tests--hangul-drawn-p)
+                           (list (string #x1112 #x1161 #x11ab)))))
           (with-temp-buffer
             (insert string)
             (set-window-buffer nil (current-buffer))
@@ -1581,7 +1668,7 @@ startup on GTK, and makes Emacs recreate the default font."
 (ert-deftest font-size-beauty-test-gui-rescale-key-matches-whole-family ()
   "The regexp key matches the whole family field of the XLFD name."
   (font-size-beauty-tests--with-gui
-    (let* ((font (font-at 0 nil "a"))
+    (let* ((font (font-size-beauty--font-at "a"))
            (regexp (car (font-size-beauty--rescale-keys-for font)))
            (xlfd (font-xlfd-name font)))
       (should (string-match-p regexp xlfd))
@@ -1828,12 +1915,7 @@ That is the case of `emacs -Q', where the font of the frame decides."
                      font-size-beauty-tests--cjk '(?あ ?亜))))
         (font-size-beauty--disable)))))
 
-;; The two tests below change entries of the default fontset that every
-;; test shares, and the ambiguous-width tests are sensitive to them.  ERT
-;; runs the tests in the order of their names, so these are named to run
-;; last.
-
-(ert-deftest font-size-beauty-test-zlast-japanese-ranges-when-it-does-not ()
+(ert-deftest font-size-beauty-test-gui-japanese-ranges-when-it-does-not ()
   "If the added entries do not take, the ranges are set in both fontsets."
   (skip-unless (find-font (font-spec :family font-size-beauty-tests--cjk)))
   (font-size-beauty-tests--with-gui
@@ -1859,11 +1941,11 @@ That is the case of `emacs -Q', where the font of the frame decides."
               (should (= (* 2 (length font-size-beauty--japanese-ranges))
                          (length ranges)))
               (should (equal font-size-beauty-tests--cjk
-                             (format "%s" (font-get (font-at 0 nil "亜")
-                                                    :family))))))
+                             (font-size-beauty--font-family
+                              (font-size-beauty--font-at "亜"))))))
         (font-size-beauty--disable)))))
 
-(ert-deftest font-size-beauty-test-zlast-japanese-checked-every-time ()
+(ert-deftest font-size-beauty-test-gui-japanese-checked-every-time ()
   "A frame whose entries were lost gets the ranges on the next adjustment."
   (skip-unless (find-font (font-spec :family font-size-beauty-tests--cjk)))
   (font-size-beauty-tests--with-gui
@@ -1902,7 +1984,7 @@ That is the case of `emacs -Q', where the font of the frame decides."
   (should-not (font-size-beauty--role-p 'korean))
   (should-not (font-size-beauty--role-p "hangul")))
 
-(ert-deftest font-size-beauty-test-zlast-script-role ()
+(ert-deftest font-size-beauty-test-gui-script-role ()
   "A script as a role sets the fontset of that script."
   (skip-unless (find-font (font-spec :family font-size-beauty-tests--hangul)))
   (font-size-beauty-tests--with-gui
@@ -1915,11 +1997,11 @@ That is the case of `emacs -Q', where the font of the frame decides."
             (should (equal `((hangul . ,font-size-beauty-tests--hangul))
                            (plist-get font-size-beauty-last-result :fonts)))
             (should (equal font-size-beauty-tests--hangul
-                           (format "%s" (font-get (font-at 0 nil "한")
-                                                  :family)))))
+                           (font-size-beauty--font-family
+                            (font-size-beauty--font-at "한")))))
         (font-size-beauty--disable)))))
 
-(ert-deftest font-size-beauty-test-zlast-han-role-after-japanese ()
+(ert-deftest font-size-beauty-test-gui-han-role-after-japanese ()
   "The role `han' wins over `japanese' for the ideographs, not for kana."
   (skip-unless (find-font (font-spec :family font-size-beauty-tests--cjk)))
   (font-size-beauty-tests--with-gui
@@ -1932,14 +2014,14 @@ That is the case of `emacs -Q', where the font of the frame decides."
             (font-size-beauty-apply nil t)
             ;; Set in the order ascii, japanese, emoji, then the scripts.
             (should (equal font-size-beauty-tests--cjk
-                           (format "%s" (font-get (font-at 0 nil "亜")
-                                                  :family))))
+                           (font-size-beauty--font-family
+                            (font-size-beauty--font-at "亜"))))
             (should (equal font-size-beauty-tests--japanese
-                           (format "%s" (font-get (font-at 0 nil "あ")
-                                                  :family)))))
+                           (font-size-beauty--font-family
+                            (font-size-beauty--font-at "あ")))))
         (font-size-beauty--disable)))))
 
-(ert-deftest font-size-beauty-test-zlast-script-role-takes-over ()
+(ert-deftest font-size-beauty-test-gui-script-role-takes-over ()
   "If the entries added for a script do not take, its ranges are set."
   (skip-unless (find-font (font-spec :family font-size-beauty-tests--hangul)))
   (font-size-beauty-tests--with-gui
@@ -1959,8 +2041,8 @@ That is the case of `emacs -Q', where the font of the frame decides."
                                        'hangul)))
                          (length ranges)))
               (should (equal font-size-beauty-tests--hangul
-                             (format "%s" (font-get (font-at 0 nil "한")
-                                                    :family))))))
+                             (font-size-beauty--font-family
+                              (font-size-beauty--font-at "한"))))))
         (font-size-beauty--disable)))))
 
 (ert-deftest font-size-beauty-test-gui-draws-p-needs-the-family ()
@@ -1988,16 +2070,16 @@ That is the case of `emacs -Q', where the font of the frame decides."
                               (font-spec
                                :family font-size-beauty-tests--japanese))
             (should (equal font-size-beauty-tests--japanese
-                           (format "%s" (font-get (font-at 0 nil "亜")
-                                                  :family))))
+                           (font-size-beauty--font-family
+                            (font-size-beauty--font-at "亜"))))
             ;; Setting the height makes a fontset for the frame.
             (set-face-attribute 'default nil :height 90)
             (font-size-beauty-apply nil t)
             (should (= 20 (font-size-beauty--default-pixel-size)))
             (dolist (s '("あ" "亜" "ア"))
               (should (equal font-size-beauty-tests--cjk
-                             (format "%s" (font-get (font-at 0 nil s)
-                                                    :family))))))
+                             (font-size-beauty--font-family
+                              (font-size-beauty--font-at s))))))
         (font-size-beauty--disable)))))
 
 ;;; Wide symbols (graphical frame)
@@ -2266,7 +2348,7 @@ Those are full-width in such a font."
             (font-size-beauty-apply nil t)
             (should (equal font-size-beauty-tests--mono
                            (font-size-beauty--font-family
-                            (font-at 0 nil "a"))))
+                            (font-size-beauty--font-at "a"))))
             (should (equal font-size-beauty-tests--mono
                            (face-attribute 'default :family))))
         (font-size-beauty--disable)
@@ -2395,7 +2477,7 @@ Those are full-width in such a font."
                   face-font-rescale-alist)
             (should (font-size-beauty--foreign-ratios
                      (font-size-beauty--targets
-                      (font-size-beauty--font-family (font-at 0 nil "a")))))
+                      (font-size-beauty--font-family (font-size-beauty--font-at "a")))))
             (font-size-beauty-apply nil t)
             (should (equal without
                            (mapcar #'cdr (font-size-beauty--own-ratios))))
@@ -2409,7 +2491,7 @@ Those are full-width in such a font."
 (ert-deftest font-size-beauty-test-rescale-entry-matches ()
   "A rescale entry matches a font by its name or its spec."
   (font-size-beauty-tests--with-gui
-    (let ((font (font-at 0 nil "a")))
+    (let ((font (font-size-beauty--font-at "a")))
       (should (font-size-beauty--entry-matches-p
                (cons font-size-beauty-tests--mono 0.9) font))
       (should (font-size-beauty--entry-matches-p
@@ -2438,7 +2520,7 @@ Those are full-width in such a font."
             (font-size-beauty-mode 1)
             (should (eq 'bold (face-attribute 'default :weight t)))
             (should (eq 'bold (face-attribute 'default :weight)))
-            (should (eq 'bold (font-get (font-at 0 nil "a") :weight)))
+            (should (eq 'bold (font-get (font-size-beauty--font-at "a") :weight)))
             ;; A weight set by someone else is undone.
             (set-face-attribute 'default nil :weight 'regular)
             (font-size-beauty-apply nil t)
@@ -2486,7 +2568,7 @@ Those are full-width in such a font."
                                     (greek ,font-size-beauty-tests--japanese)))
           (before (face-attribute 'default :weight)))
       (cl-flet ((weight-of (string)
-                  (font-get (font-at 0 nil string) :weight)))
+                  (font-get (font-size-beauty--font-at string) :weight)))
         (unwind-protect
             (progn
               ;; The family that is used: its weight is set.
@@ -2521,7 +2603,7 @@ Those are full-width in such a font."
       (unwind-protect
           (progn
             (font-size-beauty-mode 1)
-            (should (eq 'bold (font-get (font-at 0 nil "a") :weight))))
+            (should (eq 'bold (font-get (font-size-beauty--font-at "a") :weight))))
         (font-size-beauty-mode -1)
         (set-face-attribute 'default nil :weight before)))))
 
@@ -2534,11 +2616,11 @@ Those are full-width in such a font."
           (progn
             (font-size-beauty-mode 1)
             ;; The family has no light font: the nearest is drawn.
-            (should (eq 'regular (font-get (font-at 0 nil "a") :weight)))
+            (should (eq 'regular (font-get (font-size-beauty--font-at "a") :weight)))
             (let ((pixels (font-size-beauty--default-pixel-size)))
               (font-size-beauty-apply nil t)
               (font-size-beauty-apply nil t)
-              (should (eq 'regular (font-get (font-at 0 nil "a") :weight)))
+              (should (eq 'regular (font-get (font-size-beauty--font-at "a") :weight)))
               (should (= pixels (font-size-beauty--default-pixel-size)))))
         (font-size-beauty-mode -1)
         (set-face-attribute 'default nil :weight before)))))
@@ -2550,7 +2632,7 @@ Those are full-width in such a font."
                                     (greek ,font-size-beauty-tests--mono)))
           (before (face-attribute 'default :weight)))
       (cl-flet ((weight-of (string)
-                  (font-get (font-at 0 nil string) :weight)))
+                  (font-get (font-size-beauty--font-at string) :weight)))
         (unwind-protect
             (progn
               ;; The weight of `ascii' alone: Greek keeps the weight that
@@ -2590,7 +2672,7 @@ Those are full-width in such a font."
             ;; the glyph is still drawn with that font.
             (should (equal font-size-beauty-tests--japanese
                            (font-size-beauty--font-family
-                            (font-at 0 nil "あ")))))
+                            (font-size-beauty--font-at "あ")))))
         (font-size-beauty-mode -1)))))
 
 (ert-deftest font-size-beauty-test-gui-weight-option-turned-off ()
@@ -2654,10 +2736,10 @@ Those are full-width in such a font."
             (setq font-size-beauty-weight '((ascii . bold)))
             (should (timerp font-size-beauty--timer))
             (should font-size-beauty--options-changed)
-            (should (eq 'regular (font-get (font-at 0 nil "a") :weight)))
+            (should (eq 'regular (font-get (font-size-beauty--font-at "a") :weight)))
             ;; The idle timer does this.
             (funcall (timer--function font-size-beauty--timer))
-            (should (eq 'bold (font-get (font-at 0 nil "a") :weight)))
+            (should (eq 'bold (font-get (font-size-beauty--font-at "a") :weight)))
             (should-not font-size-beauty--options-changed))
         (setq font-size-beauty-weight nil)
         (when (timerp font-size-beauty--timer)
@@ -2754,7 +2836,7 @@ Those are full-width in such a font."
               . (lambda () (if (font-size-beauty-dark-p) 'bold 'regular)))))
           (before (face-attribute 'default :weight)))
       (cl-flet ((weight-of (string)
-                  (font-get (font-at 0 nil string) :weight))
+                  (font-get (font-size-beauty--font-at string) :weight))
                 (idle ()
                   (when (timerp font-size-beauty--timer)
                     (funcall (timer--function font-size-beauty--timer)))))
@@ -4471,9 +4553,9 @@ a segmentation fault here (Emacs 29.3 and 31.1), which fails the run."
                       (font-size-beauty-apply nil t))))
       ;; The symbols follow the default fontset.
       (set-fontset-font t ?※ (font-spec :family font-size-beauty-tests--mono2))
-      (when (font-has-char-p (find-font (font-spec
-                                         :family font-size-beauty-tests--mono2))
-                             ?※)
+      (when-let ((mono2 (find-font (font-spec
+                                    :family font-size-beauty-tests--mono2)))
+                 ((font-has-char-p mono2 ?※)))
         (should (font-size-beauty--draws-p font-size-beauty-tests--mono2
                                            '(?※)))))))
 
@@ -4565,15 +4647,13 @@ The language environment must not matter."
           (adjust))
         (font-size-beauty--disable)))))
 
-;; Named to run last: their fonts stay in the default fontset, and the later
-;; tests would get them for glyphs that their own fonts lack.
-(ert-deftest font-size-beauty-test-zlast-weight-of-a-script-of-the-ascii-font ()
+(ert-deftest font-size-beauty-test-gui-weight-of-a-script-of-the-ascii-font ()
   "The weight of a script holds when its font is also the one of ASCII."
   (font-size-beauty-tests--with-gui
     (font-size-beauty-tests--check-weights
      'greek font-size-beauty-tests--mono "αΩ")))
 
-(ert-deftest font-size-beauty-test-zlast-weight-of-japanese-of-the-ascii-font ()
+(ert-deftest font-size-beauty-test-gui-weight-of-japanese-of-the-ascii-font ()
   "The weight of `japanese' holds when its font is also the one of ASCII."
   (let ((family (font-size-beauty-tests--family "Noto Sans Mono CJK JP"
                                                 "Yu Gothic")))
@@ -4581,7 +4661,7 @@ The language environment must not matter."
     (font-size-beauty-tests--with-gui
       (font-size-beauty-tests--check-weights 'japanese family "あ亜"))))
 
-(ert-deftest font-size-beauty-test-zlast-weight-with-wide-symbols ()
+(ert-deftest font-size-beauty-test-gui-weight-with-wide-symbols ()
   "The wide symbols, kana among them, have the weight of `japanese'."
   (let ((family (font-size-beauty-tests--family "Noto Sans CJK JP"
                                                 "Yu Gothic")))
@@ -4599,7 +4679,7 @@ The language environment must not matter."
                                             :weight)))))
           (font-size-beauty--disable))))))
 
-(ert-deftest font-size-beauty-test-zlast-weight-over-an-entry-of-the-frame ()
+(ert-deftest font-size-beauty-test-gui-weight-over-an-entry-of-the-frame ()
   "An entry of the frame with another weight does not hide the new weight."
   (font-size-beauty-tests--with-gui
     (let* ((family font-size-beauty-tests--mono)
@@ -4622,7 +4702,7 @@ The language environment must not matter."
           (font-size-beauty-apply nil t))
         (font-size-beauty--disable)))))
 
-(ert-deftest font-size-beauty-test-zlast-weight-not-for-other-symbol-fonts ()
+(ert-deftest font-size-beauty-test-gui-weight-not-for-other-symbol-fonts ()
   "Only the font of `japanese' gives symbols the weight of `japanese'."
   (font-size-beauty-tests--with-gui
     (let ((font-size-beauty--applied-fonts '((japanese . "Another Font")))
@@ -4659,9 +4739,7 @@ The language environment must not matter."
                       (font-size-beauty--take-over-weight
                        'japanese family '(?あ) '((#x3040 . #x309f)))))))))
 
-;; Named to run last: its font stays in the default fontset, and the later
-;; tests would get it for glyphs that their own fonts lack.
-(ert-deftest font-size-beauty-test-zlast-error-of-every-probe-string ()
+(ert-deftest font-size-beauty-test-gui-error-of-every-probe-string ()
   "A font that fits one probe string but not another is reported."
   (skip-unless (find-font (font-spec :family "Noto Sans CJK JP")))
   (font-size-beauty-tests--with-gui
@@ -4744,7 +4822,6 @@ LANGUAGE is the language environment."
         (set-language-environment startup-language)
         (font-size-beauty--disable)))))
 
-;; The names make them run last: the fonts stay in the default fontset.
 (defmacro font-size-beauty-tests--define-font-tests (&rest rows)
   "Define a test for each of ROWS.
 A row is (ROLE TEXT UNIX WINDOWS &optional CELLS LANGUAGE).  UNIX and
@@ -4757,7 +4834,7 @@ default."
         (pcase-lambda (`(,role ,text ,unix ,windows ,cells ,language))
           `(ert-deftest
                ,(intern
-                 (concat "font-size-beauty-test-zlast-font-"
+                 (concat "font-size-beauty-test-language-font-"
                          (downcase
                           (string-replace
                            " " "-"

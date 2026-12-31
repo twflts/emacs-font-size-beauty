@@ -5,7 +5,9 @@
 ;; Used by run-gui-tests.sh and run-gui-tests.ps1.  Write one line per
 ;; test to the file named by the environment variable
 ;; FONT_SIZE_BEAUTY_RESULT, then exit.  The optional variable
-;; FONT_SIZE_BEAUTY_TESTS is a regexp that selects the tests.
+;; FONT_SIZE_BEAUTY_TESTS is a regexp that selects the tests.  With
+;; FONT_SIZE_BEAUTY_SEED, any text, the tests run in an order drawn from
+;; it, to find tests that depend on others.
 
 ;;; Code:
 
@@ -25,7 +27,18 @@
       (progn
         (load (expand-file-name "test/font-size-beauty-tests.el" root) nil t)
         (ert-run-tests
-         (or (getenv "FONT_SIZE_BEAUTY_TESTS") "^font-size-beauty-test-")
+         (let ((tests (or (getenv "FONT_SIZE_BEAUTY_TESTS")
+                          "^font-size-beauty-test-"))
+               (seed (getenv "FONT_SIZE_BEAUTY_SEED")))
+           (if (member seed '(nil ""))
+               tests
+             (random seed)
+             (cons 'member
+                   (mapcar #'cdr
+                           (sort (mapcar (lambda (test)
+                                           (cons (random) test))
+                                         (ert-select-tests tests t))
+                                 #'car-less-than-car)))))
          (lambda (event-type &rest event-args)
            ;; Progress, to find a test that does not return.
            (append-to-file
@@ -50,7 +63,10 @@
     ;; `debug' lets ERT see a failing test first: ERT in Emacs 29 records
     ;; failures through the debugger, which a plain handler would bypass.
     ((debug error) (push (format "ERROR %S" err) lines)))
-  (with-temp-file (getenv "FONT_SIZE_BEAUTY_RESULT")
-    (insert (mapconcat #'identity (nreverse lines) "\n") "\n")))
+  ;; A failure can hold any character; without this, Emacs would ask for a
+  ;; coding system and wait.
+  (let ((coding-system-for-write 'utf-8-unix))
+    (with-temp-file (getenv "FONT_SIZE_BEAUTY_RESULT")
+      (insert (mapconcat #'identity (nreverse lines) "\n") "\n"))))
 (kill-emacs)
 ;;; run-gui-tests.el ends here

@@ -304,8 +304,9 @@ The graphical tests use these fonts:
 
 - All of them are skipped when a required font is missing. Without one of the others, only the tests that use it are skipped.
 - On Windows, only fonts of the base installation are used; nothing has to be installed.
-- The tests of each language and script (`zlast-font-...`) use the base fonts of the [Windows 11 font list](https://learn.microsoft.com/typography/fonts/windows_11_font_list). On Windows 10, those of Cascadia Code and Cascadia Mono are skipped.
+- The tests of each language and script (`...-language-font-...`) use the base fonts of the [Windows 11 font list](https://learn.microsoft.com/typography/fonts/windows_11_font_list). On Windows 10, those of Cascadia Code and Cascadia Mono are skipped.
 - To run all of them on Linux, packages such as `fonts-noto-core`, `fonts-noto-cjk`, `fonts-hanazono`, `fonts-arphic-uming`, and `fonts-cascadia-code` (Ubuntu) are needed too. The table in the tests (`font-size-beauty-tests--define-font-tests`) names the fonts.
+- The tests do not depend on each other, and their order does not matter. With any text in the environment variable `FONT_SIZE_BEAUTY_SEED`, they run in an order drawn from it.
 - Both scripts warn about the number of skipped tests, and fail when no test passed.
 
 
