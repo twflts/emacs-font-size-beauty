@@ -2541,15 +2541,11 @@ Those are full-width in such a font."
   (font-size-beauty-tests--with-gui
     (let ((font-size-beauty-fonts `((ascii ,font-size-beauty-tests--mono)
                                     (greek ,font-size-beauty-tests--mono)))
-          (before (face-attribute 'default :weight))
-          (language current-language-environment))
+          (before (face-attribute 'default :weight)))
       (cl-flet ((weight-of (string)
                   (font-get (font-at 0 nil string) :weight)))
         (unwind-protect
             (progn
-              ;; In a Japanese one Emacs prefers the default face to an
-              ;; added entry of the same family, whatever its weight.
-              (set-language-environment "English")
               ;; The weight of `ascii' alone: Greek keeps the weight that
               ;; the default face had.
               (setq font-size-beauty-weight '((ascii . bold)))
@@ -2568,7 +2564,6 @@ Those are full-width in such a font."
               (font-size-beauty-apply nil t)
               (should (eq 'bold (weight-of "a")))
               (should (eq 'bold (weight-of "α"))))
-          (set-language-environment language)
           (setq font-size-beauty-weight nil)
           (when font-size-beauty-mode
             (font-size-beauty-mode -1))
@@ -4526,6 +4521,136 @@ a segmentation fault here (Emacs 29.3 and 31.1), which fails the run."
       (dolist (char '(?亜 ?あ ?、))
         (should-not (memq char others)))
       (should (<= (apply #'max others) #x10ffff)))))
+
+(defun font-size-beauty-tests--check-weights (role family string)
+  "Check the weights of STRING in ROLE with FAMILY, also the font of ASCII.
+The language environment must not matter."
+  (let ((font-size-beauty-size 18)
+        (font-size-beauty-fonts `((ascii ,family) (,role ,family)))
+        (language current-language-environment))
+    (cl-flet ((adjust () (font-size-beauty-apply nil t)
+                (should-not font-size-beauty--last-error))
+              (weights (text)
+                (delete-dups
+                 (mapcar (lambda (char)
+                           (font-get (font-size-beauty--font-at (string char))
+                                     :weight))
+                         text))))
+      (unwind-protect
+          (dolist (environment '("English" "Japanese" "Korean" "English"))
+            (set-language-environment environment)
+            (pcase-dolist (`(,weight ,ascii ,other)
+                           `((((,role . bold)) regular bold)
+                             ;; The weight of ASCII does not reach the role.
+                             (((ascii . bold)) bold regular)
+                             (((ascii . bold) (,role . bold)) bold bold)
+                             (nil regular regular)))
+              (ert-info ((format "%s %S" environment weight) :prefix "Case: ")
+                (let ((font-size-beauty-weight weight))
+                  (adjust)
+                  (should (equal (list ascii) (weights "a")))
+                  (should (equal (list other) (weights string)))
+                  ;; Nothing is set again while nothing changes.
+                  (should-not (font-size-beauty-tests--counting-fontsets
+                                (adjust)))))))
+        (set-language-environment language)
+        (let ((font-size-beauty-weight nil))
+          (adjust))
+        (font-size-beauty--disable)))))
+
+;; Named to run last: their fonts stay in the default fontset, and the later
+;; tests would get them for glyphs that their own fonts lack.
+(ert-deftest font-size-beauty-test-zlast-weight-of-a-script-of-the-ascii-font ()
+  "The weight of a script holds when its font is also the one of ASCII."
+  (font-size-beauty-tests--with-gui
+    (font-size-beauty-tests--check-weights
+     'greek font-size-beauty-tests--mono "αΩ")))
+
+(ert-deftest font-size-beauty-test-zlast-weight-of-japanese-of-the-ascii-font ()
+  "The weight of `japanese' holds when its font is also the one of ASCII."
+  (let ((family (font-size-beauty-tests--family "Noto Sans Mono CJK JP"
+                                                "Yu Gothic")))
+    (skip-unless (find-font (font-spec :family family :weight 'bold)))
+    (font-size-beauty-tests--with-gui
+      (font-size-beauty-tests--check-weights 'japanese family "あ亜"))))
+
+(ert-deftest font-size-beauty-test-zlast-weight-with-wide-symbols ()
+  "The wide symbols, kana among them, have the weight of `japanese'."
+  (let ((family (font-size-beauty-tests--family "Noto Sans CJK JP"
+                                                "Yu Gothic")))
+    (skip-unless (find-font (font-spec :family family :weight 'bold)))
+    (font-size-beauty-tests--with-gui
+      (let ((font-size-beauty-size 18)
+            (font-size-beauty-wide-width t)
+            (font-size-beauty-fonts `((japanese ,family)))
+            (font-size-beauty-weight '((japanese . bold))))
+        (unwind-protect
+            (dotimes (_ 2)
+              (font-size-beauty-apply nil t)
+              (dolist (string '("あ" "亜" "○"))
+                (should (eq 'bold (font-get (font-size-beauty--font-at string)
+                                            :weight)))))
+          (font-size-beauty--disable))))))
+
+(ert-deftest font-size-beauty-test-zlast-weight-over-an-entry-of-the-frame ()
+  "An entry of the frame with another weight does not hide the new weight."
+  (font-size-beauty-tests--with-gui
+    (let* ((family font-size-beauty-tests--mono)
+           (font-size-beauty-size 18)
+           (font-size-beauty-fonts `((ascii ,family) (greek ,family)))
+           (weight-of-alpha
+            (lambda ()
+              (font-get (font-size-beauty--font-at "α") :weight))))
+      (unwind-protect
+          (let ((font-size-beauty-weight nil))
+            (font-size-beauty-apply nil t)
+            (set-fontset-font nil 'greek
+                              (font-spec :family family :weight 'regular))
+            (clear-face-cache t)
+            (should (eq 'regular (funcall weight-of-alpha)))
+            (setq font-size-beauty-weight '((greek . bold)))
+            (font-size-beauty-apply nil t)
+            (should (eq 'bold (funcall weight-of-alpha))))
+        (let ((font-size-beauty-weight nil))
+          (font-size-beauty-apply nil t))
+        (font-size-beauty--disable)))))
+
+(ert-deftest font-size-beauty-test-zlast-weight-not-for-other-symbol-fonts ()
+  "Only the font of `japanese' gives symbols the weight of `japanese'."
+  (font-size-beauty-tests--with-gui
+    (let ((font-size-beauty--applied-fonts '((japanese . "Another Font")))
+          (font-size-beauty-weight '((japanese . bold))))
+      (unwind-protect
+          (progn
+            (font-size-beauty--assign font-size-beauty-tests--mono '(?α))
+            (font-size-beauty--refresh)
+            (should (eq 'regular (font-get (font-size-beauty--font-at "α")
+                                           :weight))))
+        (font-size-beauty--unassign)))))
+
+(ert-deftest font-size-beauty-test-gui-weight-of-a-character-without-a-font ()
+  "A character that no font can draw is no reason to set fonts again."
+  (font-size-beauty-tests--with-gui
+    (let ((font-size-beauty-weight '((greek . bold))))
+      (cl-letf (((symbol-function 'font-size-beauty--font-at) #'ignore))
+        (should-not (font-size-beauty-tests--counting-fontsets
+                      (font-size-beauty--take-over-weight
+                       'greek font-size-beauty-tests--mono '(?α)
+                       '((?α . ?α)))))))))
+
+(ert-deftest font-size-beauty-test-gui-near-weight-is-not-set-again ()
+  "A system that finds a font of a near weight is not asked over and over."
+  (font-size-beauty-tests--with-gui
+    (let* ((family font-size-beauty-tests--japanese)
+           (regular (find-font (font-spec :family family)))
+           (font-size-beauty-weight '((japanese . semi-bold))))
+      ;; Windows does so; the font has only a regular weight.
+      (cl-letf (((symbol-function 'find-font) (lambda (&rest _) regular)))
+        (should (eq 'semi-bold
+                    (font-size-beauty--spec-weight 'japanese family)))
+        (should-not (font-size-beauty-tests--counting-fontsets
+                      (font-size-beauty--take-over-weight
+                       'japanese family '(?あ) '((#x3040 . #x309f)))))))))
 
 ;; Named to run last: its font stays in the default fontset, and the later
 ;; tests would get it for glyphs that their own fonts lack.

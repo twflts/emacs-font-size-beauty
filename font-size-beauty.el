@@ -1180,6 +1180,11 @@ ideographs of all planes, and the full-width forms.")
 (defconst font-size-beauty--japanese-probes '(?あ ?亜)
   "Characters that tell whether the `japanese' role is in effect.")
 
+(defconst font-size-beauty--no-font
+  (font-spec :family "font-size-beauty-none")
+  "A font that does not exist, for the fontset of a frame.
+Emacs goes on from it to the default fontset.")
+
 (defun font-size-beauty--font-at (string)
   "Return the font that draws the first character of STRING.
 The selected window decides.  All calls of `font-at' with a string go
@@ -1244,6 +1249,37 @@ frame changes."
         (set-fontset-font t range spec)
         (set-fontset-font nil range spec))
       (font-size-beauty--mark-ns-face-dirty t)
+      (font-size-beauty--refresh)))
+  (font-size-beauty--take-over-weight 'japanese family
+                                      font-size-beauty--japanese-probes
+                                      font-size-beauty--japanese-ranges))
+
+(defun font-size-beauty--take-over-weight (role family chars ranges)
+  "Make sure that the selected frame draws CHARS with the weight of ROLE.
+FAMILY draws them already.  After the language environment is set, Emacs
+moves the entries that match the font of the default face to the front.
+An entry of the same family with another weight loses to them then, so
+it is made the only one of RANGES in the default fontset, and the
+fontset of the frame gets out of its way."
+  (let* ((weight (font-size-beauty--spec-weight role family))
+         ;; On Windows Emacs also finds a font of a near weight, so the
+         ;; font found tells which weight to expect.
+         (wanted (and weight
+                      (font-get (find-font (font-spec :family family
+                                                      :weight weight))
+                                :weight))))
+    (when (and weight
+               (cl-notevery
+                (lambda (char)
+                  (let ((font (font-size-beauty--font-at (string char))))
+                    (or (null font)
+                        (font-size-beauty--weight-equal-p
+                         wanted (font-get font :weight)))))
+                chars))
+      (dolist (range ranges)
+        (set-fontset-font t range (font-spec :family family :weight weight))
+        (set-fontset-font nil range font-size-beauty--no-font))
+      (font-size-beauty--mark-ns-face-dirty t)
       (font-size-beauty--refresh))))
 
 (defun font-size-beauty--script-ranges (script)
@@ -1274,14 +1310,16 @@ for the representative character of SCRIPT and the ranges of SCRIPT."
                  (car-safe chars))))
     ;; An ASCII character (`latin') is drawn with the default face: the
     ;; role `ascii' decides it.
-    (when (and (characterp char) (>= char #x80)
-               (not (font-size-beauty--draws-p family (list char))))
-      (let ((spec (font-size-beauty--role-spec script family)))
-        (dolist (range (font-size-beauty--script-ranges script))
-          (set-fontset-font t range spec)
-          (set-fontset-font nil range spec))
-        (font-size-beauty--mark-ns-face-dirty t)
-        (font-size-beauty--refresh)))))
+    (when (and (characterp char) (>= char #x80))
+      (unless (font-size-beauty--draws-p family (list char))
+        (let ((spec (font-size-beauty--role-spec script family)))
+          (dolist (range (font-size-beauty--script-ranges script))
+            (set-fontset-font t range spec)
+            (set-fontset-font nil range spec))
+          (font-size-beauty--mark-ns-face-dirty t)
+          (font-size-beauty--refresh)))
+      (font-size-beauty--take-over-weight
+       script family (list char) (font-size-beauty--script-ranges script)))))
 
 (defun font-size-beauty--families (role)
   "Return the list of the families that `font-size-beauty-fonts' gives ROLE."
@@ -2503,8 +2541,12 @@ of legacy charsets such as `japanese-jisx0208') are excluded."
 (defun font-size-beauty--assign (family chars)
   "Make the fontset of the selected frame draw CHARS with FAMILY.
 The entries of CHARS are replaced, not added to, so that doing it again
-does not pile up entries."
-  (let ((spec (font-spec :family family))
+does not pile up entries.  The font of the `japanese' role keeps the
+weight of the role: kana are among CHARS."
+  (let ((spec (if (equal family (cdr (assq 'japanese
+                                           font-size-beauty--applied-fonts)))
+                  (font-size-beauty--role-spec 'japanese family)
+                (font-spec :family family)))
         (ranges (font-size-beauty--ranges chars)))
     (dolist (range ranges)
       (set-fontset-font nil range spec))
@@ -2526,8 +2568,7 @@ its entries, so this is done when the selected frame uses it again."
          (chars (gethash fontset font-size-beauty--assigned)))
     (when chars
       (dolist (range (font-size-beauty--ranges chars))
-        (set-fontset-font nil range
-                          (font-spec :family "font-size-beauty-none")))
+        (set-fontset-font nil range font-size-beauty--no-font))
       (remhash fontset font-size-beauty--assigned)
       (font-size-beauty--mark-ns-face-dirty)
       (font-size-beauty--refresh))))
