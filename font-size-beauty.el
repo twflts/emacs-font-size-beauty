@@ -89,7 +89,8 @@
 ;;
 ;;   (setq font-size-beauty-fonts
 ;;         '((ascii "Cascadia Code" "Menlo" "DejaVu Sans Mono")
-;;           (japanese "BIZ UDGothic" "Hiragino Sans" "Noto Sans CJK JP")
+;;           (japanese "BIZ UDGothic" "Hiragino Sans" "Noto Sans CJK JP"
+;;                     "MS Gothic")
 ;;           (emoji "Segoe UI Emoji" "Apple Color Emoji" "Noto Color Emoji"))
 ;;         font-size-beauty-size 14)
 ;;   (font-size-beauty-mode 1)

@@ -51,7 +51,7 @@ Add script names as roles in `font-size-beauty-fonts` with a family string or a 
 ```elisp
 (setq font-size-beauty-fonts
       '((ascii "Cascadia Code" "Menlo" "DejaVu Sans Mono")
-        (japanese "BIZ UDGothic" "Hiragino Sans" "Noto Sans CJK JP")
+        (japanese "BIZ UDGothic" "Hiragino Sans" "Noto Sans CJK JP" "MS Gothic")
         (emoji "Segoe UI Emoji" "Apple Color Emoji" "Noto Color Emoji")
         (hangul "Malgun Gothic" "Apple SD Gothic Neo" "Noto Sans CJK KR")))
 ```

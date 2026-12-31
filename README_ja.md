@@ -35,7 +35,7 @@ __font-size-beauty__ は、GUI 版 Emacs のフォントと表示の課題を解
 ```elisp
 (setq font-size-beauty-fonts
       '((ascii "Cascadia Code" "Menlo" "DejaVu Sans Mono")
-        (japanese "BIZ UDGothic" "Hiragino Sans" "Noto Sans CJK JP")
+        (japanese "BIZ UDGothic" "Hiragino Sans" "Noto Sans CJK JP" "MS Gothic")
         (hangul "Malgun Gothic" "Apple SD Gothic Neo" "Noto Sans CJK KR")
         (emoji "Segoe UI Emoji" "Apple Color Emoji" "Noto Color Emoji"))
       font-size-beauty-size 14
@@ -50,7 +50,7 @@ __font-size-beauty__ は、GUI 版 Emacs のフォントと表示の課題を解
 (font-size-beauty-mode 1)
 ```
 
-OS ごとの分岐を書かずに、同じ論理 px の大きさで表示できる。次の 2 点に注意する。
+OS ごとの分岐を書かずに、同じ論理 px の大きさで表示できる。`japanese` の最後の `MS Gothic` は、日本語の追加フォントがない Windows でも候補が残るように指定している。次の 2 点に注意する。
 
 - 方式 A は、同じ Emacs のターミナルのフレームの文字幅も変える
 - `font-size-beauty-min-physical-size` は、画面上の文字の高さが指定した mm を下回るとき、`font-size-beauty-size` より大きく表示する。不要なら指定しない
@@ -65,7 +65,7 @@ Emacs 29 以降に標準で組み込まれている `use-package` を使う場�
   :custom
   (font-size-beauty-fonts
    '((ascii "Cascadia Code" "Menlo" "DejaVu Sans Mono")
-     (japanese "BIZ UDGothic" "Hiragino Sans" "Noto Sans CJK JP")
+     (japanese "BIZ UDGothic" "Hiragino Sans" "Noto Sans CJK JP" "MS Gothic")
      (emoji "Segoe UI Emoji" "Apple Color Emoji" "Noto Color Emoji")))
   (font-size-beauty-size 14)
   (font-size-beauty-min-physical-size 2.8)
@@ -82,7 +82,7 @@ Emacs 29 以降に標準で組み込まれている `use-package` を使う場�
   :custom
   (font-size-beauty-fonts
    . '((ascii "Cascadia Code" "Menlo" "DejaVu Sans Mono")
-       (japanese "BIZ UDGothic" "Hiragino Sans" "Noto Sans CJK JP")
+       (japanese "BIZ UDGothic" "Hiragino Sans" "Noto Sans CJK JP" "MS Gothic")
        (emoji "Segoe UI Emoji" "Apple Color Emoji" "Noto Color Emoji")))
   (font-size-beauty-size . 14)
   (font-size-beauty-min-physical-size . 2.8)

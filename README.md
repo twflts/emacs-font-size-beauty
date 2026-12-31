@@ -35,7 +35,7 @@ For full-width characters and ambiguous-width symbols, you can choose between **
 ```elisp
 (setq font-size-beauty-fonts
       '((ascii "Cascadia Code" "Menlo" "DejaVu Sans Mono")
-        (japanese "BIZ UDGothic" "Hiragino Sans" "Noto Sans CJK JP")
+        (japanese "BIZ UDGothic" "Hiragino Sans" "Noto Sans CJK JP" "MS Gothic")
         (hangul "Malgun Gothic" "Apple SD Gothic Neo" "Noto Sans CJK KR")
         (emoji "Segoe UI Emoji" "Apple Color Emoji" "Noto Color Emoji"))
       font-size-beauty-size 14
@@ -50,7 +50,7 @@ For full-width characters and ambiguous-width symbols, you can choose between **
 (font-size-beauty-mode 1)
 ```
 
-One configuration gives the same logical text size without per-OS branches. Note two effects:
+One configuration gives the same logical text size without per-OS branches. `MS Gothic` comes last in `japanese` so that a font remains on Windows without the Japanese supplemental fonts. Note two effects:
 
 - Style A also changes character widths in terminal frames of the same Emacs.
 - `font-size-beauty-min-physical-size` draws text larger than `font-size-beauty-size` when it would be lower than the given millimeters on the screen. Leave it out if you do not need it.
@@ -65,7 +65,7 @@ With `use-package` (built into Emacs 29 and later), specify `:load-path`, set op
   :custom
   (font-size-beauty-fonts
    '((ascii "Cascadia Code" "Menlo" "DejaVu Sans Mono")
-     (japanese "BIZ UDGothic" "Hiragino Sans" "Noto Sans CJK JP")
+     (japanese "BIZ UDGothic" "Hiragino Sans" "Noto Sans CJK JP" "MS Gothic")
      (emoji "Segoe UI Emoji" "Apple Color Emoji" "Noto Color Emoji")))
   (font-size-beauty-size 14)
   (font-size-beauty-min-physical-size 2.8)
@@ -82,7 +82,7 @@ With [leaf.el](https://github.com/conao3/leaf.el), set `load-path` first with th
   :custom
   (font-size-beauty-fonts
    . '((ascii "Cascadia Code" "Menlo" "DejaVu Sans Mono")
-       (japanese "BIZ UDGothic" "Hiragino Sans" "Noto Sans CJK JP")
+       (japanese "BIZ UDGothic" "Hiragino Sans" "Noto Sans CJK JP" "MS Gothic")
        (emoji "Segoe UI Emoji" "Apple Color Emoji" "Noto Color Emoji")))
   (font-size-beauty-size . 14)
   (font-size-beauty-min-physical-size . 2.8)
