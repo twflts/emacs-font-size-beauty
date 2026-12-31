@@ -285,11 +285,26 @@ Run `make test` (headless) and `make gui-test` (using Xvfb), or run the followin
 # Headless tests
 emacs -Q --batch -L . -l test/font-size-beauty-tests.el -f ert-run-tests-batch-and-exit
 
-# Graphical tests (requires Xvfb)
+# Graphical tests (Linux; uses Xvfb)
 bash scripts/run-gui-tests.sh
 ```
 
-All graphical tests are skipped when Liberation Mono, IPAGothic, or Noto Color Emoji is missing. Some of them also use WenQuanYi Zen Hei Mono, DejaVu Sans Mono, and FreeMono. `run-gui-tests.sh` warns about the number of skipped tests, and fails when no test passed.
+On Windows, run the graphical tests with PowerShell. An Emacs window opens; leave it alone until they finish.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\run-gui-tests.ps1
+```
+
+The graphical tests use these fonts:
+
+| Use             | Linux                                              | Windows                                |
+|-----------------|----------------------------------------------------|----------------------------------------|
+| Required        | Liberation Mono, IPAGothic, Noto Color Emoji       | Courier New, MS Gothic, Segoe UI Emoji |
+| Some tests only | WenQuanYi Zen Hei Mono, FreeMono, Noto Sans CJK JP | NSimSun, Malgun Gothic, Consolas       |
+
+- All of them are skipped when a required font is missing. Without one of the others, only the tests that use it are skipped.
+- The Windows fonts are part of Windows 10 and 11; nothing has to be installed.
+- Both scripts warn about the number of skipped tests, and fail when no test passed.
 
 
 ## Further Documentation

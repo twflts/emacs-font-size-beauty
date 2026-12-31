@@ -6,9 +6,9 @@
 ;;   emacs -Q --batch -L . -l test/font-size-beauty-tests.el \
 ;;         -f ert-run-tests-batch-and-exit
 ;; Tests that need a graphical frame are skipped there.  Run them with
-;; scripts/run-gui-tests.sh, which uses Xvfb.  They skip themselves
-;; without the families Liberation Mono, IPAGothic and Noto Color Emoji;
-;; some need WenQuanYi Zen Hei Mono, FreeMono or DejaVu Sans Mono too.
+;; scripts/run-gui-tests.sh, which uses Xvfb, or on Windows with
+;; scripts/run-gui-tests.ps1.  They skip themselves without the fonts of
+;; `font-size-beauty-tests--family' below.
 
 ;;; Code:
 
@@ -19,24 +19,66 @@
 ;; The measurements of the tests must not replace those of the user.
 (setq font-size-beauty-cache-file nil)
 
+;; The same tests run with the fonts that each system has: on Windows only
+;; those of the base installation of Windows 10 and 11, no optional ones.
+;; Courier New has the metrics of Liberation Mono.
+(defun font-size-beauty-tests--family (unix windows)
+  "Return the family UNIX, or WINDOWS there, as the system reports it.
+Windows reports a font of its own language by a localized name: MS Gothic
+is not \"MS Gothic\" on a Japanese system.  A family that is missing is
+returned as it is, so that the tests find it missing."
+  (let* ((family (if (eq system-type 'windows-nt) windows unix))
+         (font (and (display-graphic-p)
+                    (find-font (font-spec :family family)))))
+    (if font (format "%s" (font-get font :family)) family)))
+
+(defconst font-size-beauty-tests--mono
+  (font-size-beauty-tests--family "Liberation Mono" "Courier New")
+  "The default font of the tests; it has a bold font and no light one.")
+
+(defconst font-size-beauty-tests--mono2
+  (font-size-beauty-tests--family "FreeMono" "Consolas")
+  "Another monospaced font.")
+
+(defconst font-size-beauty-tests--japanese
+  (font-size-beauty-tests--family "IPAGothic" "MS Gothic")
+  "The Japanese font of the tests; it has no bold font.")
+
+(defconst font-size-beauty-tests--cjk
+  (font-size-beauty-tests--family "WenQuanYi Zen Hei Mono" "NSimSun")
+  "Another font with kana, ideographs and symbols.")
+
+(defconst font-size-beauty-tests--hangul
+  (font-size-beauty-tests--family "WenQuanYi Zen Hei Mono" "Malgun Gothic")
+  "A font with Hangul.")
+
+(defconst font-size-beauty-tests--emoji
+  (font-size-beauty-tests--family "Noto Color Emoji" "Segoe UI Emoji")
+  "The emoji font.")
+
 (defun font-size-beauty-tests--gui-p ()
   "Return non-nil if the GUI tests can run: a graphical frame and fonts."
   (and (display-graphic-p)
        (cl-every (lambda (family) (find-font (font-spec :family family)))
-                 '("Liberation Mono" "IPAGothic" "Noto Color Emoji"))))
+                 (list font-size-beauty-tests--mono
+                       font-size-beauty-tests--japanese
+                       font-size-beauty-tests--emoji))))
 
 (defun font-size-beauty-tests--setup (&optional height)
   "Set the fonts the way an init file does, with HEIGHT (default 105)."
-  (set-face-attribute 'default nil :family "Liberation Mono"
+  (set-face-attribute 'default nil :family font-size-beauty-tests--mono
                       :height (or height 105))
   ;; The tests of the `japanese' role add entries to the default fontset,
   ;; which every test shares; start each test from the same entries.
-  (set-fontset-font t '(#x2000 . #x2bff) (font-spec :family "IPAGothic"))
+  (set-fontset-font t '(#x2000 . #x2bff)
+                    (font-spec :family font-size-beauty-tests--japanese))
   (dolist (target font-size-beauty--japanese-targets)
-    (set-fontset-font t target (font-spec :family "IPAGothic")))
-  (set-fontset-font t 'kana (font-spec :family "IPAGothic"))
-  (set-fontset-font t 'han (font-spec :family "IPAGothic"))
-  (set-fontset-font t 'emoji (font-spec :family "Noto Color Emoji")
+    (set-fontset-font t target
+                      (font-spec :family font-size-beauty-tests--japanese)))
+  (set-fontset-font t 'kana
+                    (font-spec :family font-size-beauty-tests--japanese))
+  (set-fontset-font t 'han (font-spec :family font-size-beauty-tests--japanese))
+  (set-fontset-font t 'emoji (font-spec :family font-size-beauty-tests--emoji)
                     nil 'prepend)
   (clrhash font-size-beauty--cache))
 
@@ -497,7 +539,7 @@ Emacs sets the faces of each new frame, child frames included."
     (font-size-beauty-apply nil t)
     (dolist (sample '("あ" "亜" "Ａ" "😀"))
       (should (< (abs (- (font-size-beauty-tests--ratio sample) 1.0)) 0.03)))
-    (should (assoc "IPAGothic"
+    (should (assoc font-size-beauty-tests--japanese
                    (plist-get font-size-beauty-last-result :errors)))))
 
 (ert-deftest font-size-beauty-test-gui-small-sizes-fit ()
@@ -1121,6 +1163,17 @@ makes them one cell, but `pad' keeps the size, so it widens them."
                        (font-size-beauty-tests--width-of string)))))
         (font-size-beauty--uninstall-pad-composition)))))
 
+(defun font-size-beauty-tests--cluster-p (string)
+  "Return non-nil if a CJK font can draw STRING as one cluster.
+It needs the glyph of the mark too, except for a variation selector."
+  (let ((font (font-size-beauty--font-at string))
+        (mark (aref string (1- (length string)))))
+    (and font
+         (not (equal font-size-beauty-tests--emoji
+                     (font-size-beauty--font-family font)))
+         (or (<= #xfe00 mark #xfe0f)
+             (font-has-char-p font mark)))))
+
 (ert-deftest font-size-beauty-test-gui-pad-keeps-the-clusters-together ()
   "A character with a combining mark is one cluster, two cells wide.
 `rescale' leaves the composition to Emacs.  A rule for the character
@@ -1131,11 +1184,13 @@ and the emoji presentation of a character of width 2."
     (font-size-beauty-tests--with-pad
       (font-size-beauty-apply nil t)
       (let ((cell (string-pixel-width "a")))
-        (dolist (string (list (string ?か #x3099) (string ?カ #x309a)
-                              (string ?Ａ #x3099) (string ?가 #x3099)
-                              (string #x1112 #x1161 #x11ab)
-                              (string ?㊙ #xfe0f) (string ?㊗ #xfe0e)
-                              (string ?漢 #xfe0e)))
+        (dolist (string (cl-remove-if-not
+                         #'font-size-beauty-tests--cluster-p
+                         (list (string ?か #x3099) (string ?カ #x309a)
+                               (string ?Ａ #x3099) (string ?가 #x3099)
+                               (string #x1112 #x1161 #x11ab)
+                               (string ?㊙ #xfe0f) (string ?㊗ #xfe0e)
+                               (string ?漢 #xfe0e))))
           (should (= (* 2 cell) (font-size-beauty-tests--width-of string)))
           ;; One composition covers all of it.
           (with-temp-buffer
@@ -1233,42 +1288,44 @@ startup on GTK, and makes Emacs recreate the default font."
 
 (ert-deftest font-size-beauty-test-gui-font-change-after-startup ()
   "The default font changed later is fitted again."
-  (skip-unless (find-font (font-spec :family "FreeMono")))
+  (skip-unless (find-font (font-spec :family font-size-beauty-tests--mono2)))
   (font-size-beauty-tests--with-gui
     (unwind-protect
         (progn
           (font-size-beauty-mode 1)
-          (set-face-attribute 'default nil :family "FreeMono")
+          (set-face-attribute 'default nil
+                              :family font-size-beauty-tests--mono2)
           (should (timerp font-size-beauty--timer))
           (cancel-timer font-size-beauty--timer)
           (font-size-beauty--reapply-all)
-          (should (equal "FreeMono"
+          (should (equal font-size-beauty-tests--mono2
                          (plist-get font-size-beauty-last-result :ascii)))
           (should (< (abs (- 1.0 (font-size-beauty-tests--ratio "あ"))) 0.03)))
       (font-size-beauty-mode -1)
-      (set-face-attribute 'default nil :family "Liberation Mono"))))
+      (set-face-attribute 'default nil :family font-size-beauty-tests--mono))))
 
 (ert-deftest font-size-beauty-test-gui-major-mode-check ()
   "Fonts changed behind our back are noticed when a major mode starts."
-  (skip-unless (find-font (font-spec :family "FreeMono")))
+  (skip-unless (find-font (font-spec :family font-size-beauty-tests--mono2)))
   (font-size-beauty-tests--with-gui
     (unwind-protect
         (progn
           (font-size-beauty-mode 1)
           (let ((font-size-beauty--applying t))
-            (set-face-attribute 'default nil :family "FreeMono"))
+            (set-face-attribute 'default nil
+                                :family font-size-beauty-tests--mono2))
           (font-size-beauty--check-fonts)
           (should (timerp font-size-beauty--timer))
           (cancel-timer font-size-beauty--timer)
           (font-size-beauty--reapply-all)
-          (should (equal "FreeMono"
+          (should (equal font-size-beauty-tests--mono2
                          (plist-get font-size-beauty-last-result :ascii)))
           ;; Nothing changed any more: no new adjustment.
           (setq font-size-beauty--timer nil)
           (font-size-beauty--check-fonts)
           (should (null font-size-beauty--timer)))
       (font-size-beauty-mode -1)
-      (set-face-attribute 'default nil :family "Liberation Mono"))))
+      (set-face-attribute 'default nil :family font-size-beauty-tests--mono))))
 
 (ert-deftest font-size-beauty-test-gui-move-schedules ()
   "A move to another monitor schedules the adjustment."
@@ -1435,12 +1492,12 @@ startup on GTK, and makes Emacs recreate the default font."
 
 (ert-deftest font-size-beauty-test-gui-disable-restores ()
   "Turning the mode off gives back the height, the ratios and the width table."
-  (skip-unless (find-font (font-spec :family "WenQuanYi Zen Hei Mono")))
+  (skip-unless (find-font (font-spec :family font-size-beauty-tests--cjk)))
   (font-size-beauty-tests--with-gui
     (let ((font-size-beauty-size 28)
           (font-size-beauty-wide-width t)
           (font-size-beauty-symbol-fallback-families
-           '("WenQuanYi Zen Hei Mono"))
+           `(,font-size-beauty-tests--cjk))
           (table char-width-table)
           (pixels (font-size-beauty--default-pixel-size))
           (ratios face-font-rescale-alist))
@@ -1473,7 +1530,8 @@ startup on GTK, and makes Emacs recreate the default font."
       (unwind-protect
           (progn
             (font-size-beauty-apply nil t)
-            (set-frame-font "Liberation Mono-16" nil nil)
+            (set-frame-font (concat font-size-beauty-tests--mono "-16")
+                            nil nil)
             (let ((pixels (font-size-beauty--default-pixel-size)))
               (font-size-beauty-apply nil t)
               (should (= pixels (font-size-beauty--default-pixel-size)))))
@@ -1514,9 +1572,11 @@ startup on GTK, and makes Emacs recreate the default font."
   (font-size-beauty-tests--with-gui
     (unwind-protect
         (progn
-          (set-face-attribute 'default nil :family "IPAGothic")
-          (should (equal "IPAGothic" (font-size-beauty--main-family))))
-      (set-face-attribute 'default nil :family "Liberation Mono"))))
+          (set-face-attribute 'default nil
+                              :family font-size-beauty-tests--japanese)
+          (should (equal font-size-beauty-tests--japanese
+                         (font-size-beauty--main-family))))
+      (set-face-attribute 'default nil :family font-size-beauty-tests--mono))))
 
 (ert-deftest font-size-beauty-test-gui-rescale-key-matches-whole-family ()
   "The regexp key matches the whole family field of the XLFD name."
@@ -1528,8 +1588,11 @@ startup on GTK, and makes Emacs recreate the default font."
       ;; A family that only starts with the same name does not match.
       (should-not (string-match-p
                    regexp
-                   (replace-regexp-in-string "Liberation Mono"
-                                             "Liberation Mono Extra" xlfd)))
+                   (replace-regexp-in-string font-size-beauty-tests--mono
+                                             (concat
+                                              font-size-beauty-tests--mono
+                                                     " Extra")
+                                             xlfd)))
       ;; A family with a hyphen keeps it in the key.
       (let ((unifont (find-font (font-spec :family "Unifont-JP"))))
         (when unifont
@@ -1575,53 +1638,55 @@ whole CJK range with a test font.")
   (font-size-beauty-tests--with-gui
     (let ((font-size-beauty-size nil)
           (font-size-beauty-fonts
-           '((ascii "No Such Mono" "Liberation Mono")
-             (japanese "No Such Gothic" "IPAGothic")
+           `((ascii "No Such Mono" ,font-size-beauty-tests--mono)
+             (japanese "No Such Gothic" ,font-size-beauty-tests--japanese)
              (emoji "No Such Emoji"))))
       (unwind-protect
           (progn
             (font-size-beauty-mode 1)
-            (should (equal '((ascii . "Liberation Mono")
-                             (japanese . "IPAGothic"))
+            (should (equal `((ascii . ,font-size-beauty-tests--mono)
+                             (japanese . ,font-size-beauty-tests--japanese))
                            (plist-get font-size-beauty-last-result :fonts)))
-            (should (equal "Liberation Mono"
+            (should (equal font-size-beauty-tests--mono
                            (face-attribute 'default :family))))
         (font-size-beauty-mode -1)))))
 
 (ert-deftest font-size-beauty-test-gui-fonts-set-once ()
   "The fontsets are set once, and again only when the family changes."
-  (skip-unless (find-font (font-spec :family "WenQuanYi Zen Hei Mono")))
+  (skip-unless (find-font (font-spec :family font-size-beauty-tests--cjk)))
   (font-size-beauty-tests--with-gui
     (let ((font-size-beauty-size nil)
-          (font-size-beauty-fonts '((japanese "IPAGothic")
-                                    (emoji "Noto Color Emoji"))))
+          (font-size-beauty-fonts `((japanese ,font-size-beauty-tests--japanese)
+                                    (emoji ,font-size-beauty-tests--emoji))))
       (unwind-protect
           (progn
             (should (font-size-beauty-tests--counting-fontsets
                       (font-size-beauty-apply nil t)))
             (should-not (font-size-beauty-tests--counting-fontsets
                           (font-size-beauty-apply nil t)))
-            (let ((font-size-beauty-fonts '((japanese "WenQuanYi Zen Hei Mono"))))
+            (let ((font-size-beauty-fonts `((japanese
+                                             ,font-size-beauty-tests--cjk))))
               (should (font-size-beauty-tests--counting-fontsets
                         (font-size-beauty-apply nil t)))))
         (font-size-beauty--disable)))))
 
 (ert-deftest font-size-beauty-test-gui-fonts-family-restored ()
   "Turning the mode off gives the default face its family back."
-  (skip-unless (find-font (font-spec :family "FreeMono")))
+  (skip-unless (find-font (font-spec :family font-size-beauty-tests--mono2)))
   (font-size-beauty-tests--with-gui
     (let ((font-size-beauty-size nil)
-          (font-size-beauty-fonts '((ascii "FreeMono")))
+          (font-size-beauty-fonts `((ascii ,font-size-beauty-tests--mono2)))
           (before (face-attribute 'default :family t)))
       (unwind-protect
           (progn
             (font-size-beauty-mode 1)
-            (should (equal "FreeMono"
+            (should (equal font-size-beauty-tests--mono2
                            (face-attribute 'default :family)))
             ;; A later call of `set-face-attribute' is undone.
-            (set-face-attribute 'default nil :family "Liberation Mono")
+            (set-face-attribute 'default nil
+                                :family font-size-beauty-tests--mono)
             (font-size-beauty-apply nil t)
-            (should (equal "FreeMono"
+            (should (equal font-size-beauty-tests--mono2
                            (face-attribute 'default :family))))
         (font-size-beauty-mode -1))
       (should (equal before (face-attribute 'default :family t))))))
@@ -1630,27 +1695,30 @@ whole CJK range with a test font.")
   "Taking `ascii' out of the fonts gives the family back, the mode on."
   (font-size-beauty-tests--with-gui
     (let ((font-size-beauty-size nil)
-          (font-size-beauty-fonts '((ascii "DejaVu Sans Mono"))))
-      (skip-unless (find-font (font-spec :family "DejaVu Sans Mono")))
+          (font-size-beauty-fonts `((ascii ,font-size-beauty-tests--mono2))))
+      (skip-unless (find-font
+                    (font-spec :family font-size-beauty-tests--mono2)))
       (unwind-protect
           (progn
             (font-size-beauty-mode 1)
-            (should (equal "DejaVu Sans Mono"
+            (should (equal font-size-beauty-tests--mono2
                            (face-attribute 'default :family)))
             ;; With the role set, the family is not taken back and forth.
             (cl-letf (((symbol-function 'font-size-beauty--restore-family)
                        #'ert-fail))
               (font-size-beauty-apply nil t)
               (should-not font-size-beauty--last-error))
-            (setq font-size-beauty-fonts '((japanese "IPAGothic")))
+            (setq font-size-beauty-fonts `((japanese
+                                            ,font-size-beauty-tests--japanese)))
             (font-size-beauty-apply nil t)
-            (should (equal "Liberation Mono"
+            (should (equal font-size-beauty-tests--mono
                            (face-attribute 'default :family)))
             ;; The family is yours again: a later change stays.
-            (set-face-attribute 'default nil :family "DejaVu Sans Mono")
+            (set-face-attribute 'default nil
+                                :family font-size-beauty-tests--mono2)
             (font-size-beauty-apply nil t)
             (font-size-beauty-mode -1)
-            (should (equal "DejaVu Sans Mono"
+            (should (equal font-size-beauty-tests--mono2
                            (face-attribute 'default :family))))
         (font-size-beauty-mode -1)))))
 
@@ -1680,7 +1748,7 @@ whole CJK range with a test font.")
   (require 'frameset)
   (font-size-beauty-tests--with-gui
     (let ((font-size-beauty-size 14)
-          (font-size-beauty-fonts '((ascii "Liberation Mono")))
+          (font-size-beauty-fonts `((ascii ,font-size-beauty-tests--mono)))
           (own (lambda (entry)
                  (string-prefix-p "font-size-beauty-"
                                   (symbol-name (car entry)))))
@@ -1727,27 +1795,28 @@ whole CJK range with a test font.")
 (ert-deftest font-size-beauty-test-gui-fonts-unspecified-family-restored ()
   "The family comes back when no family was declared for new frames.
 That is the case of `emacs -Q', where the font of the frame decides."
-  (skip-unless (find-font (font-spec :family "FreeMono")))
+  (skip-unless (find-font (font-spec :family font-size-beauty-tests--mono2)))
   (font-size-beauty-tests--with-gui
     (let ((font-size-beauty-size nil)
-          (font-size-beauty-fonts '((ascii "FreeMono"))))
+          (font-size-beauty-fonts `((ascii ,font-size-beauty-tests--mono2))))
       (set-face-attribute 'default t :family 'unspecified)
       (unwind-protect
           (progn
             (font-size-beauty-mode 1)
-            (should (equal "FreeMono" (face-attribute 'default :family)))
+            (should (equal font-size-beauty-tests--mono2
+                           (face-attribute 'default :family)))
             (font-size-beauty-mode -1)
-            (should (equal "Liberation Mono"
+            (should (equal font-size-beauty-tests--mono
                            (face-attribute 'default :family)))
             (should (eq 'unspecified (face-attribute 'default :family t))))
         (font-size-beauty-mode -1)))))
 
 (ert-deftest font-size-beauty-test-gui-japanese-added-when-it-takes ()
   "No range is set outright while the added entries are in effect."
-  (skip-unless (find-font (font-spec :family "WenQuanYi Zen Hei Mono")))
+  (skip-unless (find-font (font-spec :family font-size-beauty-tests--cjk)))
   (font-size-beauty-tests--with-gui
     (let ((font-size-beauty-size nil)
-          (font-size-beauty-fonts '((japanese "WenQuanYi Zen Hei Mono"))))
+          (font-size-beauty-fonts `((japanese ,font-size-beauty-tests--cjk))))
       (unwind-protect
           (let ((calls (font-size-beauty-tests--counting-fontsets
                          (font-size-beauty-apply nil t))))
@@ -1756,7 +1825,7 @@ That is the case of `emacs -Q', where the font of the frame decides."
                                          font-size-beauty--japanese-ranges
                                          :test #'equal))
             (should (font-size-beauty--draws-p
-                     "WenQuanYi Zen Hei Mono" '(?あ ?亜))))
+                     font-size-beauty-tests--cjk '(?あ ?亜))))
         (font-size-beauty--disable)))))
 
 ;; The two tests below change entries of the default fontset that every
@@ -1766,12 +1835,12 @@ That is the case of `emacs -Q', where the font of the frame decides."
 
 (ert-deftest font-size-beauty-test-zlast-japanese-ranges-when-it-does-not ()
   "If the added entries do not take, the ranges are set in both fontsets."
-  (skip-unless (find-font (font-spec :family "WenQuanYi Zen Hei Mono")))
+  (skip-unless (find-font (font-spec :family font-size-beauty-tests--cjk)))
   (font-size-beauty-tests--with-gui
     (let ((font-size-beauty--japanese-ranges
            font-size-beauty-tests--probe-ranges)
           (font-size-beauty-size nil)
-          (font-size-beauty-fonts '((japanese "WenQuanYi Zen Hei Mono"))))
+          (font-size-beauty-fonts `((japanese ,font-size-beauty-tests--cjk))))
       (unwind-protect
           (cl-letf (((symbol-function 'font-size-beauty--draws-p)
                      (lambda (&rest _) nil))
@@ -1789,19 +1858,19 @@ That is the case of `emacs -Q', where the font of the frame decides."
                              (delete-dups (mapcar #'car ranges))))
               (should (= (* 2 (length font-size-beauty--japanese-ranges))
                          (length ranges)))
-              (should (equal "WenQuanYi Zen Hei Mono"
+              (should (equal font-size-beauty-tests--cjk
                              (format "%s" (font-get (font-at 0 nil "亜")
                                                     :family))))))
         (font-size-beauty--disable)))))
 
 (ert-deftest font-size-beauty-test-zlast-japanese-checked-every-time ()
   "A frame whose entries were lost gets the ranges on the next adjustment."
-  (skip-unless (find-font (font-spec :family "WenQuanYi Zen Hei Mono")))
+  (skip-unless (find-font (font-spec :family font-size-beauty-tests--cjk)))
   (font-size-beauty-tests--with-gui
     (let ((font-size-beauty--japanese-ranges
            font-size-beauty-tests--probe-ranges)
           (font-size-beauty-size nil)
-          (font-size-beauty-fonts '((japanese "WenQuanYi Zen Hei Mono")))
+          (font-size-beauty-fonts `((japanese ,font-size-beauty-tests--cjk)))
           (drawn t))
       (unwind-protect
           (cl-letf (((symbol-function 'font-size-beauty--draws-p)
@@ -1835,46 +1904,47 @@ That is the case of `emacs -Q', where the font of the frame decides."
 
 (ert-deftest font-size-beauty-test-zlast-script-role ()
   "A script as a role sets the fontset of that script."
-  (skip-unless (find-font (font-spec :family "WenQuanYi Zen Hei Mono")))
+  (skip-unless (find-font (font-spec :family font-size-beauty-tests--hangul)))
   (font-size-beauty-tests--with-gui
     (let ((font-size-beauty-size nil)
-          (font-size-beauty-fonts '((hangul "No Such Gothic"
-                                            "WenQuanYi Zen Hei Mono"))))
+          (font-size-beauty-fonts `((hangul "No Such Gothic"
+                                            ,font-size-beauty-tests--hangul))))
       (unwind-protect
           (progn
             (font-size-beauty-apply nil t)
-            (should (equal '((hangul . "WenQuanYi Zen Hei Mono"))
+            (should (equal `((hangul . ,font-size-beauty-tests--hangul))
                            (plist-get font-size-beauty-last-result :fonts)))
-            (should (equal "WenQuanYi Zen Hei Mono"
+            (should (equal font-size-beauty-tests--hangul
                            (format "%s" (font-get (font-at 0 nil "한")
                                                   :family)))))
         (font-size-beauty--disable)))))
 
 (ert-deftest font-size-beauty-test-zlast-han-role-after-japanese ()
   "The role `han' wins over `japanese' for the ideographs, not for kana."
-  (skip-unless (find-font (font-spec :family "WenQuanYi Zen Hei Mono")))
+  (skip-unless (find-font (font-spec :family font-size-beauty-tests--cjk)))
   (font-size-beauty-tests--with-gui
     (let ((font-size-beauty-size nil)
-          (font-size-beauty-fonts '((han "WenQuanYi Zen Hei Mono")
-                                    (japanese "IPAGothic"))))
+          (font-size-beauty-fonts `((han ,font-size-beauty-tests--cjk)
+                                    (japanese
+                                     ,font-size-beauty-tests--japanese))))
       (unwind-protect
           (progn
             (font-size-beauty-apply nil t)
             ;; Set in the order ascii, japanese, emoji, then the scripts.
-            (should (equal "WenQuanYi Zen Hei Mono"
+            (should (equal font-size-beauty-tests--cjk
                            (format "%s" (font-get (font-at 0 nil "亜")
                                                   :family))))
-            (should (equal "IPAGothic"
+            (should (equal font-size-beauty-tests--japanese
                            (format "%s" (font-get (font-at 0 nil "あ")
                                                   :family)))))
         (font-size-beauty--disable)))))
 
 (ert-deftest font-size-beauty-test-zlast-script-role-takes-over ()
   "If the entries added for a script do not take, its ranges are set."
-  (skip-unless (find-font (font-spec :family "WenQuanYi Zen Hei Mono")))
+  (skip-unless (find-font (font-spec :family font-size-beauty-tests--hangul)))
   (font-size-beauty-tests--with-gui
     (let ((font-size-beauty-size nil)
-          (font-size-beauty-fonts '((hangul "WenQuanYi Zen Hei Mono"))))
+          (font-size-beauty-fonts `((hangul ,font-size-beauty-tests--hangul))))
       (unwind-protect
           (cl-letf (((symbol-function 'font-size-beauty--draws-p)
                      (lambda (&rest _) nil)))
@@ -1888,7 +1958,7 @@ That is the case of `emacs -Q', where the font of the frame decides."
               (should (= (* 2 (length (font-size-beauty--script-ranges
                                        'hangul)))
                          (length ranges)))
-              (should (equal "WenQuanYi Zen Hei Mono"
+              (should (equal font-size-beauty-tests--hangul
                              (format "%s" (font-get (font-at 0 nil "한")
                                                     :family))))))
         (font-size-beauty--disable)))))
@@ -1897,24 +1967,27 @@ That is the case of `emacs -Q', where the font of the frame decides."
   "A family that is not drawn, or does not exist, is not taken for drawn."
   (font-size-beauty-tests--with-gui
     (should-not (font-size-beauty--draws-p "No Such Gothic" '(?あ)))
-    (set-fontset-font t 'kana (font-spec :family "IPAGothic"))
-    (should-not (font-size-beauty--draws-p "Liberation Mono" '(?あ)))))
+    (set-fontset-font t 'kana
+                      (font-spec :family font-size-beauty-tests--japanese))
+    (should-not (font-size-beauty--draws-p font-size-beauty-tests--mono
+                                           '(?あ)))))
 
 (ert-deftest font-size-beauty-test-gui-japanese-beats-frame-entries ()
   "The role wins over entries in the fontset of the frame, and a new height."
-  (skip-unless (find-font (font-spec :family "WenQuanYi Zen Hei Mono")))
+  (skip-unless (find-font (font-spec :family font-size-beauty-tests--cjk)))
   (font-size-beauty-tests--with-gui
     (let ((font-size-beauty--japanese-ranges
            font-size-beauty-tests--probe-ranges)
           (font-size-beauty-size 20)
           (font-size-beauty-min-physical-size nil)
-          (font-size-beauty-fonts '((japanese "WenQuanYi Zen Hei Mono"))))
+          (font-size-beauty-fonts `((japanese ,font-size-beauty-tests--cjk))))
       (unwind-protect
           (progn
             ;; The frame has entries of its own, which come first.
             (set-fontset-font nil '(#x3000 . #x9fff)
-                              (font-spec :family "IPAGothic"))
-            (should (equal "IPAGothic"
+                              (font-spec
+                               :family font-size-beauty-tests--japanese))
+            (should (equal font-size-beauty-tests--japanese
                            (format "%s" (font-get (font-at 0 nil "亜")
                                                   :family))))
             ;; Setting the height makes a fontset for the frame.
@@ -1922,7 +1995,7 @@ That is the case of `emacs -Q', where the font of the frame decides."
             (font-size-beauty-apply nil t)
             (should (= 20 (font-size-beauty--default-pixel-size)))
             (dolist (s '("あ" "亜" "ア"))
-              (should (equal "WenQuanYi Zen Hei Mono"
+              (should (equal font-size-beauty-tests--cjk
                              (format "%s" (font-get (font-at 0 nil s)
                                                     :family))))))
         (font-size-beauty--disable)))))
@@ -1933,14 +2006,27 @@ That is the case of `emacs -Q', where the font of the frame decides."
   "Run BODY with wide symbols on and a fallback family for the rest."
   (declare (indent 0))
   `(font-size-beauty-tests--with-gui
-     (skip-unless (find-font (font-spec :family "WenQuanYi Zen Hei Mono")))
+     (skip-unless (find-font (font-spec :family ,font-size-beauty-tests--cjk)))
      (let ((font-size-beauty-wide-width t)
            (font-size-beauty-symbol-fallback-families
-            '("WenQuanYi Zen Hei Mono"))
+            '(,font-size-beauty-tests--cjk))
            (table char-width-table))
        (unwind-protect (progn ,@body)
          (font-size-beauty--uninstall-width-table)
          (setq char-width-table table)))))
+
+(defun font-size-beauty-tests--fallback-symbol ()
+  "Return a line or a shape that only the second CJK font has, or nil.
+Those are full-width in such a font."
+  (cl-flet ((opened (family)
+              (open-font (find-font (font-spec :family family)))))
+    (let ((main (opened font-size-beauty-tests--japanese))
+          (other (opened font-size-beauty-tests--cjk)))
+      (cl-find-if (lambda (char)
+                    (and (>= char #x2500)
+                         (font-has-char-p other char)
+                         (not (font-has-char-p main char))))
+                  (font-size-beauty--wide-chars)))))
 
 (ert-deftest font-size-beauty-test-gui-wide-width-consistent ()
   "`char-width' agrees with the drawn width for every wide symbol."
@@ -1978,29 +2064,36 @@ That is the case of `emacs -Q', where the font of the frame decides."
   "The symbol plan measures by drawing and never opens a font in Lisp."
   (font-size-beauty-tests--with-wide
     (clrhash font-size-beauty--cache)
-    ;; `font-has-char-p' is not asked either: it cannot tell for a font
-    ;; entity on every system.
-    (cl-letf (((symbol-function 'open-font)
-               (lambda (&rest _) (error "Font opened in Lisp")))
-              ((symbol-function 'font-has-char-p)
-               (lambda (&rest _) (error "Font asked for a glyph"))))
-      (let ((plan (font-size-beauty--symbol-plan
-                   "IPAGothic" (font-size-beauty--wide-chars))))
-        (should (equal "IPAGothic" (caar plan)))
-        (should (assoc "WenQuanYi Zen Hei Mono" plan))
-        (should (memq ?█ (cddr (assoc "WenQuanYi Zen Hei Mono" plan))))))))
+    (let ((symbol (font-size-beauty-tests--fallback-symbol)))
+      (skip-unless symbol)
+      ;; `font-has-char-p' is not asked either: it cannot tell for a font
+      ;; entity on every system.
+      (cl-letf (((symbol-function 'open-font)
+                 (lambda (&rest _) (error "Font opened in Lisp")))
+                ((symbol-function 'font-has-char-p)
+                 (lambda (&rest _) (error "Font asked for a glyph"))))
+        (let ((plan (font-size-beauty--symbol-plan
+                     font-size-beauty-tests--japanese
+                     (font-size-beauty--wide-chars))))
+          (should (equal font-size-beauty-tests--japanese (caar plan)))
+          (should (memq symbol
+                        (cddr (assoc font-size-beauty-tests--cjk plan)))))))))
 
 (ert-deftest font-size-beauty-test-gui-fallback-ratio-corrected ()
   "A wrong planned ratio of a fallback font is corrected by measuring."
   (font-size-beauty-tests--with-wide
-    (cl-letf (((symbol-function 'font-size-beauty--symbol-plan)
-               (lambda (main _chars)
-                 (list (cons main (cons nil (list ?○)))
-                       (cons "WenQuanYi Zen Hei Mono"
-                             (cons 1.0 (list ?█ ?▄ ?▒)))))))
-      (font-size-beauty-apply nil t))
-    (let ((cell (float (font-size-beauty--width "a"))))
-      (should (< (abs (- 2.0 (/ (font-size-beauty--width "█") cell))) 0.06)))))
+    (let ((symbol (font-size-beauty-tests--fallback-symbol)))
+      (skip-unless symbol)
+      (cl-letf (((symbol-function 'font-size-beauty--symbol-plan)
+                 (lambda (main _chars)
+                   (list (cons main (cons nil (list ?○)))
+                         (cons font-size-beauty-tests--cjk
+                               (cons 1.0 (list symbol)))))))
+        (font-size-beauty-apply nil t))
+      (let ((cell (float (font-size-beauty--width "a"))))
+        (should (< (abs (- 2.0 (/ (font-size-beauty--width (string symbol))
+                                  cell)))
+                   0.06))))))
 
 ;; Tests of the third review.
 
@@ -2166,18 +2259,18 @@ That is the case of `emacs -Q', where the font of the frame decides."
 (ert-deftest font-size-beauty-test-gui-latin-role-keeps-the-default-font ()
   "The role `latin' does not change the font of the default face."
   (font-size-beauty-tests--with-gui
-    (let ((font-size-beauty-fonts '((ascii "Liberation Mono")
-                                    (latin "IPAGothic"))))
+    (let ((font-size-beauty-fonts `((ascii ,font-size-beauty-tests--mono)
+                                    (latin ,font-size-beauty-tests--japanese))))
       (unwind-protect
           (progn
             (font-size-beauty-apply nil t)
-            (should (equal "Liberation Mono"
+            (should (equal font-size-beauty-tests--mono
                            (font-size-beauty--font-family
                             (font-at 0 nil "a"))))
-            (should (equal "Liberation Mono"
+            (should (equal font-size-beauty-tests--mono
                            (face-attribute 'default :family))))
         (font-size-beauty--disable)
-        (set-face-attribute 'default nil :family "Liberation Mono"
+        (set-face-attribute 'default nil :family font-size-beauty-tests--mono
                             :height 105)))))
 
 (ert-deftest font-size-beauty-test-delay-after-a-burst ()
@@ -2236,7 +2329,9 @@ That is the case of `emacs -Q', where the font of the frame decides."
   "A new frame is adjusted by the hook, not again after the idle time."
   (font-size-beauty-tests--with-gui
     (let ((font-size-beauty-size 14)
-          (default-frame-alist (cons '(font . "Liberation Mono-12")
+          (default-frame-alist (cons (cons 'font
+                                           (concat font-size-beauty-tests--mono
+                                                   "-12"))
                                      default-frame-alist))
           frame)
       (unwind-protect
@@ -2296,7 +2391,8 @@ That is the case of `emacs -Q', where the font of the frame decides."
             (should without)
             (font-size-beauty--disable)
             (clrhash font-size-beauty--cache)
-            (push (cons "IPAGothic" 0.8) face-font-rescale-alist)
+            (push (cons font-size-beauty-tests--japanese 0.8)
+                  face-font-rescale-alist)
             (should (font-size-beauty--foreign-ratios
                      (font-size-beauty--targets
                       (font-size-beauty--font-family (font-at 0 nil "a")))))
@@ -2304,7 +2400,8 @@ That is the case of `emacs -Q', where the font of the frame decides."
             (should (equal without
                            (mapcar #'cdr (font-size-beauty--own-ratios))))
             ;; The entry of the user is still there, behind ours.
-            (should (assoc "IPAGothic" face-font-rescale-alist)))
+            (should (assoc font-size-beauty-tests--japanese
+                           face-font-rescale-alist)))
         (font-size-beauty--disable)
         (setq face-font-rescale-alist saved)
         (set-face-attribute 'default nil :height 105)))))
@@ -2314,13 +2411,17 @@ That is the case of `emacs -Q', where the font of the frame decides."
   (font-size-beauty-tests--with-gui
     (let ((font (font-at 0 nil "a")))
       (should (font-size-beauty--entry-matches-p
-               (cons "Liberation Mono" 0.9) font))
+               (cons font-size-beauty-tests--mono 0.9) font))
       (should (font-size-beauty--entry-matches-p
-               (cons (font-spec :family "Liberation Mono") 0.9) font))
+               (cons
+                (font-spec :family font-size-beauty-tests--mono) 0.9) font))
       (should-not (font-size-beauty--entry-matches-p
-                   (cons "IPAGothic" 0.9) font))
+                   (cons font-size-beauty-tests--japanese 0.9) font))
       (should-not (font-size-beauty--entry-matches-p
-                   (cons (font-spec :family "IPAGothic") 0.9) font)))))
+                   (cons (font-spec
+                          :family font-size-beauty-tests--japanese)
+                         0.9)
+                   font)))))
 
 
 ;; Tests of the weight.
@@ -2374,15 +2475,16 @@ That is the case of `emacs -Q', where the font of the frame decides."
 (ert-deftest font-size-beauty-test-gui-weight-by-family ()
   "A family name gives the weight to that font alone, and wins over a role."
   (font-size-beauty-tests--with-gui
-    (let ((font-size-beauty-fonts '((ascii "Liberation Mono")
-                                    (greek "IPAGothic")))
+    (let ((font-size-beauty-fonts `((ascii ,font-size-beauty-tests--mono)
+                                    (greek ,font-size-beauty-tests--japanese)))
           (before (face-attribute 'default :weight)))
       (cl-flet ((weight-of (string)
                   (font-get (font-at 0 nil string) :weight)))
         (unwind-protect
             (progn
               ;; The family that is used: its weight is set.
-              (setq font-size-beauty-weight '(("Liberation Mono" . bold)))
+              (setq font-size-beauty-weight
+                    `((,font-size-beauty-tests--mono . bold)))
               (font-size-beauty-mode 1)
               (should (eq 'bold (weight-of "a")))
               ;; A family that is not used: nothing is set.
@@ -2391,11 +2493,11 @@ That is the case of `emacs -Q', where the font of the frame decides."
               (should (eq 'regular (weight-of "a")))
               ;; The family wins over the role.
               (setq font-size-beauty-weight
-                    '((ascii . bold) ("Liberation Mono" . regular)))
+                    `((ascii . bold) (,font-size-beauty-tests--mono . regular)))
               (font-size-beauty-refresh)
               (should (eq 'regular (weight-of "a")))
               (setq font-size-beauty-weight
-                    '(("Liberation Mono" . bold) (ascii . regular)))
+                    `((,font-size-beauty-tests--mono . bold) (ascii . regular)))
               (font-size-beauty-refresh)
               (should (eq 'bold (weight-of "a"))))
           (setq font-size-beauty-weight nil)
@@ -2407,7 +2509,7 @@ That is the case of `emacs -Q', where the font of the frame decides."
   "Without `font-size-beauty-fonts' the family of the default face counts."
   (font-size-beauty-tests--with-gui
     (let ((font-size-beauty-fonts nil)
-          (font-size-beauty-weight '(("Liberation Mono" . bold)))
+          (font-size-beauty-weight `((,font-size-beauty-tests--mono . bold)))
           (before (face-attribute 'default :weight)))
       (unwind-protect
           (progn
@@ -2424,7 +2526,7 @@ That is the case of `emacs -Q', where the font of the frame decides."
       (unwind-protect
           (progn
             (font-size-beauty-mode 1)
-            ;; Liberation Mono has no light font: the nearest is drawn.
+            ;; The family has no light font: the nearest is drawn.
             (should (eq 'regular (font-get (font-at 0 nil "a") :weight)))
             (let ((pixels (font-size-beauty--default-pixel-size)))
               (font-size-beauty-apply nil t)
@@ -2437,8 +2539,8 @@ That is the case of `emacs -Q', where the font of the frame decides."
 (ert-deftest font-size-beauty-test-gui-weight-by-role ()
   "The weight of one role does not reach the fonts of the others."
   (font-size-beauty-tests--with-gui
-    (let ((font-size-beauty-fonts '((ascii "Liberation Mono")
-                                    (greek "Liberation Mono")))
+    (let ((font-size-beauty-fonts `((ascii ,font-size-beauty-tests--mono)
+                                    (greek ,font-size-beauty-tests--mono)))
           (before (face-attribute 'default :weight)))
       (cl-flet ((weight-of (string)
                   (font-get (font-at 0 nil string) :weight)))
@@ -2470,15 +2572,16 @@ That is the case of `emacs -Q', where the font of the frame decides."
 (ert-deftest font-size-beauty-test-gui-weight-the-family-lacks-keeps-the-font ()
   "A role weight that the family lacks does not send the glyphs elsewhere."
   (font-size-beauty-tests--with-gui
-    (let ((font-size-beauty-fonts '((ascii "Liberation Mono")
-                                    (japanese "IPAGothic")))
+    (let ((font-size-beauty-fonts `((ascii ,font-size-beauty-tests--mono)
+                                    (japanese
+                                     ,font-size-beauty-tests--japanese)))
           (font-size-beauty-weight '((japanese . bold))))
       (unwind-protect
           (progn
             (font-size-beauty-mode 1)
-            ;; IPAGothic has no bold font: the entry is not pinned, and
-            ;; the glyph is still drawn with IPAGothic.
-            (should (equal "IPAGothic"
+            ;; The Japanese font has no bold: the entry is not pinned, and
+            ;; the glyph is still drawn with that font.
+            (should (equal font-size-beauty-tests--japanese
                            (font-size-beauty--font-family
                             (font-at 0 nil "あ")))))
         (font-size-beauty-mode -1)))))
@@ -2638,9 +2741,9 @@ That is the case of `emacs -Q', where the font of the frame decides."
 (ert-deftest font-size-beauty-test-gui-weight-by-function-follows-the-theme ()
   "The weight of a function changes with the theme: dark and light."
   (font-size-beauty-tests--with-gui
-    (let ((font-size-beauty-fonts '((ascii "Liberation Mono")))
+    (let ((font-size-beauty-fonts `((ascii ,font-size-beauty-tests--mono)))
           (font-size-beauty-weight
-           '(("Liberation Mono"
+           `((,font-size-beauty-tests--mono
               . (lambda () (if (font-size-beauty-dark-p) 'bold 'regular)))))
           (before (face-attribute 'default :weight)))
       (cl-flet ((weight-of (string)
@@ -3897,18 +4000,18 @@ That is the case of `emacs -Q', where the font of the frame decides."
 (ert-deftest font-size-beauty-test-gui-fallback-installed-later ()
   "A fallback family installed after the first session is used."
   (font-size-beauty-tests--with-gui
-    (skip-unless (find-font (font-spec :family "WenQuanYi Zen Hei Mono")))
+    (skip-unless (find-font (font-spec :family font-size-beauty-tests--cjk)))
     (font-size-beauty-tests--with-cache-file file
       (let ((font-size-beauty-wide-width t)
             (font-size-beauty-symbol-fallback-families
-             '("WenQuanYi Zen Hei Mono"))
+             `(,font-size-beauty-tests--cjk))
             (find (symbol-function 'find-font)))
         (unwind-protect
             (progn
               (cl-letf (((symbol-function 'find-font)
                          (lambda (spec &optional frame)
-                           (unless (string-match-p
-                                    "WenQuanYi"
+                           (unless (equal
+                                    font-size-beauty-tests--cjk
                                     (format "%s" (font-get spec :family)))
                              (funcall find spec frame)))))
                 (font-size-beauty-apply nil t)
@@ -3916,7 +4019,7 @@ That is the case of `emacs -Q', where the font of the frame decides."
                                        :fallbacks)))
               (font-size-beauty-tests--next-session)
               (font-size-beauty-apply nil t)
-              (should (assoc "WenQuanYi Zen Hei Mono"
+              (should (assoc font-size-beauty-tests--cjk
                              (plist-get font-size-beauty-last-result
                                         :fallbacks))))
           (font-size-beauty--disable))))))
@@ -4218,7 +4321,8 @@ a segmentation fault here (Emacs 29.3 and 31.1), which fails the run."
             ;; Emacs frees the faces above 10 open fonts; far more keeps the
             ;; test meaningful if the limit grows.
             (dotimes (i 30)
-              (push (open-font (find-font (font-spec :family "Liberation Mono"))
+              (push (open-font (find-font (font-spec
+                                           :family font-size-beauty-tests--mono))
                                (+ 6 i))
                     fonts))
             (with-selected-frame new
@@ -4250,7 +4354,8 @@ a segmentation fault here (Emacs 29.3 and 31.1), which fails the run."
   (declare (indent 0))
   `(font-size-beauty-tests--with-gui
      (let ((font-size-beauty-size 18)
-           (font-size-beauty-fonts '((japanese "IPAGothic")))
+           (font-size-beauty-fonts '((japanese
+                                      ,font-size-beauty-tests--japanese)))
            (language current-language-environment)
            (letters '(#x80 . #x4ff)))
        (unwind-protect
@@ -4258,14 +4363,16 @@ a segmentation fault here (Emacs 29.3 and 31.1), which fails the run."
              ;; Another test can have set the letters before.
              (dolist (fontset '(nil t))
                (set-fontset-font fontset letters
-                                 (font-spec :family "Liberation Mono")))
+                                 (font-spec
+                                  :family ,font-size-beauty-tests--mono)))
              (set-language-environment "English")
              ,@body)
          (set-language-environment language)
          (font-size-beauty--disable)
          (dolist (fontset '(nil t))
            (set-fontset-font fontset letters
-                             (font-spec :family "Liberation Mono")))))))
+                             (font-spec
+                              :family ,font-size-beauty-tests--mono)))))))
 
 (defun font-size-beauty-tests--columns-match-p (string)
   "Return non-nil if STRING is drawn as wide as its columns say."
@@ -4282,7 +4389,8 @@ a segmentation fault here (Emacs 29.3 and 31.1), which fails the run."
         (ert-info (string :prefix "Text: ")
           (should (font-size-beauty-tests--columns-match-p string))))
       ;; The symbols that the default font lacks stay with the role.
-      (should (font-size-beauty--draws-p "IPAGothic" '(?※ ?あ ?亜))))))
+      (should (font-size-beauty--draws-p font-size-beauty-tests--japanese
+                                         '(?※ ?あ ?亜))))))
 
 (ert-deftest font-size-beauty-test-gui-letters-follow-the-language ()
   "The role gets the letters when the language makes them two columns."
@@ -4378,7 +4486,10 @@ a segmentation fault here (Emacs 29.3 and 31.1), which fails the run."
 
 (defvar fsb-measure--cache-path)
 (declare-function fsb-measure--build-payload "measure-apply-timings")
+(declare-function fsb-measure--fonts "measure-apply-timings")
 (declare-function fsb-measure--redirect-cache "measure-apply-timings")
+(declare-function fsb-measure--redirect-package-file "measure-apply-timings"
+                  (file pkg-dir))
 (declare-function fsb-measure--run-error "measure-apply-timings" (library))
 
 (defmacro font-size-beauty-tests--with-measure (package-dir error &rest body)
@@ -4434,6 +4545,35 @@ a segmentation fault here (Emacs 29.3 and 31.1), which fails the run."
               (let ((default-directory (file-name-directory other)))
                 (should-not (other-p "" tested))))
           (delete-directory root t))))))
+
+(ert-deftest font-size-beauty-test-measure-loads-the-newer-file ()
+  "The compiled library is measured unless the source is newer."
+  (font-size-beauty-tests--with-measure "" nil
+    (let* ((dir (file-name-as-directory (make-temp-file "fsb-" t)))
+           (source (concat dir "font-size-beauty.el"))
+           (compiled (concat source "c")))
+      (cl-flet ((chosen (file) (fsb-measure--redirect-package-file file dir)))
+        (unwind-protect
+            (progn
+              (write-region "" nil source nil 'silent)
+              (should (equal source (chosen "font-size-beauty")))
+              (write-region "" nil compiled nil 'silent)
+              (set-file-times source '(1 0))
+              (should (equal compiled (chosen "~/old/font-size-beauty.el")))
+              (set-file-times compiled '(0 9))
+              (should (equal source (chosen "~/old/font-size-beauty.elc")))
+              (should (equal "other" (chosen "other"))))
+          (delete-directory dir t))))))
+
+(ert-deftest font-size-beauty-test-measure-reports-the-fonts ()
+  "The fonts and their width errors in percent go to the report."
+  (font-size-beauty-tests--with-measure "" nil
+    (let ((font-size-beauty-last-result
+           '(:fonts ((ascii . "A")) :errors (("J" . -0.090909)))))
+      (should (equal '(((ascii . "A")) (("J" . -9.09)))
+                     (fsb-measure--fonts))))
+    (let ((font-size-beauty-last-result nil))
+      (should (equal '(nil nil) (fsb-measure--fonts))))))
 
 (ert-deftest font-size-beauty-test-measure-redirects-the-cache ()
   "The isolated cache replaces a file set in the init file, but not nil."

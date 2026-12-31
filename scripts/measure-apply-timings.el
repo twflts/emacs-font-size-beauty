@@ -48,6 +48,7 @@
 (defvar font-size-beauty-mode)
 (defvar font-size-beauty-cache-file)
 (defvar font-size-beauty-startup-delay)
+(defvar font-size-beauty-last-result)
 (defvar font-size-beauty--timer)
 (defvar font-size-beauty--check-timer)
 (defvar font-size-beauty--applying)
@@ -207,6 +208,26 @@ adjustment ends early, so its time would look like a fast one."
            (not (file-in-directory-p library pkg-dir)))
       (format "another copy was loaded: %s" library)))))
 
+(defun fsb-measure--fonts ()
+  "Return the fonts of the last adjustment, for JSON: (FONTS ERRORS).
+FONTS has the family of each role, ERRORS how far the width of each
+fitted font is from two cells, in percent."
+  (let ((result (bound-and-true-p font-size-beauty-last-result)))
+    (list (plist-get result :fonts)
+          (mapcar (lambda (entry)
+                    (cons (car entry)
+                          (fsb-measure--round-ms (* 100.0 (cdr entry)))))
+                  (plist-get result :errors)))))
+
+(defun fsb-measure--code-kind ()
+  "Return how the tested library runs: native, byte-code or source."
+  (let ((code (and (fboundp 'font-size-beauty-apply)
+                   (symbol-function 'font-size-beauty-apply))))
+    (cond
+     ((subrp code) "native")
+     ((byte-code-function-p code) "byte-code")
+     (code "source"))))
+
 (defun fsb-measure--build-payload (&optional status-error)
   "Build JSON-encodable alist for the current run.
 STATUS-ERROR, when non-nil, records a harness-level failure message."
@@ -232,6 +253,9 @@ STATUS-ERROR, when non-nil, records a harness-level failure message."
       (system_type . ,(symbol-name system-type))
       (window_system . ,(if window-system (symbol-name window-system) nil))
       (loaded_library . ,actual-lib)
+      (code_kind . ,(fsb-measure--code-kind))
+      (fonts . ,(car (fsb-measure--fonts)))
+      (width_errors_percent . ,(cadr (fsb-measure--fonts)))
       (startup_delay . ,(and (boundp 'font-size-beauty-startup-delay)
                              font-size-beauty-startup-delay))
       (cache_file . ,cache-file)
@@ -379,8 +403,13 @@ Handles both bare library names and explicit paths such as
                     base)
                    (match-string 1 base))
                   (t nil)))
-           (candidate (and stem
-                           (expand-file-name (concat stem ".el") pkg-dir))))
+           (source (and stem
+                        (expand-file-name (concat stem ".el") pkg-dir)))
+           ;; The compiled file, unless the source was edited after it.
+           (compiled (and stem (concat source "c")))
+           (candidate (if (and stem (file-newer-than-file-p compiled source))
+                          compiled
+                        source)))
       (if (and candidate (file-readable-p candidate))
           candidate
         file))))

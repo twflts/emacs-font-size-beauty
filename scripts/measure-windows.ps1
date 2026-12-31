@@ -4,10 +4,16 @@
 
 .DESCRIPTION
     Launches fresh Windows GUI Emacs processes with an isolated `--init-directory'
-    overlay.  The cache of this package, `eln-cache', `recentf', `savehist',
-    `saveplace', bookmarks and `tramp' are redirected.  Your init file itself runs
-    as usual: what it writes on its own (`custom-file', packages it installs) goes
-    to your live `~/.emacs.d/'.  The tested
+    overlay.  The configuration is a fixed one, with fonts of the base
+    installation of Windows 10 and 11: Consolas, MS Gothic, Malgun Gothic and
+    Segoe UI Emoji.  So the results of two systems can be compared, and no font
+    has to be installed.
+
+    With `-InitDir' your own configuration is measured instead.  The cache of
+    this package, `eln-cache', `recentf', `savehist', `saveplace', bookmarks and
+    `tramp' are redirected.  Your init file itself runs as usual: what it writes
+    on its own (`custom-file', packages it installs) goes to that directory.  The
+    tested
     `font-size-beauty.el' and `font-size-beauty-diag.el' under `-PackageDir' take
     precedence on `load-path'.
 
@@ -19,7 +25,8 @@
     After all runs finish, computes medians (and min/max) for total time, all 7
     stages, startup timeline (separating idle delay from apply duration), and
     trigger reason counts, writing `report.md` and `summary.json` under
-    `-OutputDir'.
+    `-OutputDir'.  A run that fails is left out of them and listed in the report,
+    and the script then ends with exit code 1.
 
 .PARAMETER EmacsPath
     Path to emacs.exe (default: "emacs.exe" resolved from PATH).
@@ -28,7 +35,8 @@
     Path to the font-size-beauty directory (default: parent of this script).
 
 .PARAMETER InitDir
-    Optional source .emacs.d directory (default: auto-resolved from Emacs).
+    Optional .emacs.d directory to measure (default: the fixed configuration
+    with the standard fonts of Windows).
 
 .PARAMETER OutputDir
     Directory for isolated state, per-run JSON, `diag-run-1.txt', `summary.json',
@@ -41,7 +49,8 @@
     Number of measured GUI Emacs startups.  Default: 5.
 
 .PARAMETER WarmupRuns
-    Number of unmeasured warm-up runs before measured runs.  Default: 0.
+    Number of unmeasured warm-up runs before measured runs.  Default: 1, so that
+    every measured run finds the cache.  Not needed with `-ColdCache'.
 
 .PARAMETER TimeoutSeconds
     Maximum wall-clock seconds per Emacs process before forced termination.
@@ -54,13 +63,16 @@
 .PARAMETER ColdCache
     Delete the isolated `font-size-beauty-cache.eld' before every run so all runs
     measure cold startup (without persistent cache hits).  By default the isolated
-    cache is kept across runs (run 1 cold, runs 2..N warm).
+    cache is kept across runs, warm-up included.
 
 .EXAMPLE
     .\scripts\measure-windows.ps1 -Label "2-monitor" -Runs 5
 
 .EXAMPLE
     .\scripts\measure-windows.ps1 -Label "2-monitor-cold" -Runs 5 -ColdCache
+
+.EXAMPLE
+    .\scripts\measure-windows.ps1 -InitDir "$env:APPDATA\.emacs.d"
 #>
 
 [CmdletBinding()]
@@ -73,7 +85,7 @@ param(
     [ValidateRange(1, 50)]
     [int]$Runs = 5,
     [ValidateRange(0, 10)]
-    [int]$WarmupRuns = 0,
+    [int]$WarmupRuns = 1,
     [ValidateRange(15, 600)]
     [int]$TimeoutSeconds = 60,
     [ValidateRange(5, 120)]
@@ -112,6 +124,17 @@ if ($null -eq $EmacsCmd) {
     throw "Emacs executable not found: $EmacsPath. Pass -EmacsPath with full path."
 }
 $EmacsExe = $EmacsCmd.Source
+
+function Hide-UserProfile {
+    # The reports are made to be shared: leave the user name out of them.
+    param([string]$Text)
+    $userHome = [Environment]::GetFolderPath("UserProfile")
+    if ([string]::IsNullOrEmpty($Text) -or [string]::IsNullOrEmpty($userHome)) { return $Text }
+    foreach ($dir in @($userHome, $userHome.Replace('\', '/'))) {
+        $Text = [regex]::Replace($Text, [regex]::Escape($dir) + '(?=[\\/]|$)', '~', 'IgnoreCase')
+    }
+    return $Text
+}
 
 function Get-EmacsPathArg {
     param([string]$WinPath)
@@ -175,20 +198,6 @@ function Get-OptionalProperty {
     return $prop.Value
 }
 
-# Resolve real user-emacs-directory (read-only) by asking Emacs if -InitDir omitted.
-if ([string]::IsNullOrWhiteSpace($InitDir)) {
-    $resolvedUed = (& $EmacsExe -Q --batch --eval "(princ (expand-file-name user-emacs-directory))" 2>$null)
-    if ([string]::IsNullOrWhiteSpace($resolvedUed)) {
-        throw "Could not resolve user-emacs-directory from Emacs. Pass -InitDir explicitly."
-    }
-    $SourceInitDir = ($resolvedUed.Trim() -replace '/', '\')
-} else {
-    $SourceInitDir = (Resolve-Path $InitDir).Path
-}
-if (-not (Test-Path $SourceInitDir)) {
-    throw "Source Emacs init directory not found: $SourceInitDir"
-}
-
 $SafeLabel = if ([string]::IsNullOrWhiteSpace($Label)) {
     "default"
 } else {
@@ -203,6 +212,26 @@ New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
 # .NET methods resolve a relative path from another directory than PowerShell.
 $OutputDir = (Resolve-Path $OutputDir).Path
 
+# Consolas, MS Gothic, Malgun Gothic and Segoe UI Emoji are in the base lists of
+# https://learn.microsoft.com/typography/fonts/windows_10_font_list and
+# https://learn.microsoft.com/typography/fonts/windows_11_font_list
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+$StandardFonts = [ordered]@{
+    ascii    = "Consolas"
+    japanese = "MS Gothic"
+    hangul   = "Malgun Gothic"
+    emoji    = "Segoe UI Emoji"
+}
+if ([string]::IsNullOrWhiteSpace($InitDir)) {
+    $SourceInitDir = Join-Path $OutputDir "standard-config"
+    New-Item -ItemType Directory -Force -Path $SourceInitDir | Out-Null
+    $roles = ($StandardFonts.GetEnumerator() | ForEach-Object { "($($_.Key) `"$($_.Value)`")" }) -join "`n        "
+    $standardInit = ";;; -*- lexical-binding: t; -*-`n(setq font-size-beauty-size 14`n      font-size-beauty-fonts`n      '($roles))`n(require 'font-size-beauty)`n(font-size-beauty-mode 1)`n"
+    [System.IO.File]::WriteAllText((Join-Path $SourceInitDir "init.el"), $standardInit, $utf8NoBom)
+} else {
+    $SourceInitDir = (Resolve-Path $InitDir).Path
+}
+
 $OverlayDir = Join-Path $OutputDir "overlay"
 $StateDir   = Join-Path $OutputDir "emacs-state"
 New-Item -ItemType Directory -Force -Path $OverlayDir | Out-Null
@@ -214,7 +243,6 @@ $sourceUnix = Get-EmacsPathArg $SourceInitDir
 $ovUnix     = Get-EmacsPathArg $OverlayDir
 $stateUnix  = Get-EmacsPathArg $StateDir
 
-$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 $earlyWrapper = ";;; -*- lexical-binding: t; -*-`n(load `"$(Escape-ElispString $probeUnix)`" nil t t)`n(fsb-measure-begin-early `"$(Escape-ElispString $sourceUnix)`")`n"
 $initWrapper  = ";;; -*- lexical-binding: t; -*-`n(fsb-measure-run-init)`n"
 [System.IO.File]::WriteAllText((Join-Path $OverlayDir "early-init.el"), $earlyWrapper, $utf8NoBom)
@@ -247,7 +275,6 @@ function Invoke-MeasureRun {
     $psi.EnvironmentVariables["FSB_MEASURE_JSON_OUT"]    = (Get-EmacsPathArg $JsonOut)
     $psi.EnvironmentVariables["FSB_MEASURE_DIAG_OUT"]    = $(if ($DiagOut) { Get-EmacsPathArg $DiagOut } else { "" })
 
-    $sw = [System.Diagnostics.Stopwatch]::StartNew()
     $proc = New-Object System.Diagnostics.Process
     $proc.StartInfo = $psi
     $stdout = ""
@@ -259,7 +286,6 @@ function Invoke-MeasureRun {
         $stderrTask = $proc.StandardError.ReadToEndAsync()
 
         $exited = $proc.WaitForExit($TimeoutSeconds * 1000)
-        $sw.Stop()
 
         if (-not $exited) {
             Stop-ProcessTreeSafe -Process $proc
@@ -305,18 +331,15 @@ function Invoke-MeasureRun {
     }
 
     return [ordered]@{
-        run_name   = $RunName
-        wall_ms    = [math]::Round($sw.Elapsed.TotalMilliseconds, 1)
-        data       = $data
-        json_file  = $JsonOut
-        diag_file  = $DiagOut
+        run_name = $RunName
+        data     = $data
     }
 }
 
 Write-Host "=== font-size-beauty Windows apply timing measurement ==="
 Write-Host "Emacs      : $EmacsExe"
 Write-Host "PackageDir : $PackageDir"
-Write-Host "InitDir    : $SourceInitDir "
+Write-Host "InitDir    : $SourceInitDir"
 Write-Host "OutputDir  : $OutputDir"
 Write-Host "Label      : $SafeLabel  (Warmup=$WarmupRuns, Runs=$Runs, ColdCache=$([bool]$ColdCache))"
 Write-Host ""
@@ -328,12 +351,20 @@ for ($w = 1; $w -le $WarmupRuns; $w++) {
 }
 
 $results = @()
+$failures = @()
 $diagPath = Join-Path $OutputDir "diag-run-1.txt"
 for ($i = 1; $i -le $Runs; $i++) {
     Write-Host "[run $i/$Runs] starting Emacs..."
     $jsonOut = Join-Path $OutputDir "run-$i.json"
     $diagOut = if ($i -eq 1) { $diagPath } else { "" }
-    $res = Invoke-MeasureRun -RunName "run-$i" -JsonOut $jsonOut -DiagOut $diagOut
+    try {
+        $res = Invoke-MeasureRun -RunName "run-$i" -JsonOut $jsonOut -DiagOut $diagOut
+    } catch {
+        # The other runs are still worth a report.
+        $failures += "run-${i}: $($_.Exception.Message)"
+        Write-Warning $_.Exception.Message
+        continue
+    }
     $results += $res
 
     $runTimings = @($res.data.timings)
@@ -345,10 +376,32 @@ for ($i = 1; $i -le $Runs; $i++) {
         $res.data.monitor_count, $res.data.timeline.startup_runs, $idleMs, $firstMs, $cacheExists, $runTimings.Count)
 }
 
+if ($results.Count -eq 0) {
+    throw "Every run failed; no report was written."
+}
+
 # Verify loaded library came from PackageDir.
 $firstData = $results[0].data
 $loadedLib = [string]$firstData.loaded_library
 $loadedFromPkg = $loadedLib.Replace('\', '/').ToLowerInvariant().StartsWith($pkgUnix.TrimEnd('/').ToLowerInvariant() + '/')
+
+$fontsUsed = @()
+$fontData = Get-OptionalProperty -Obj $firstData -Name "fonts"
+if ($null -ne $fontData) {
+    $fontsUsed = @($fontData.PSObject.Properties | ForEach-Object { "$($_.Name)=$($_.Value)" })
+}
+$widthErrors = @()
+$errorData = Get-OptionalProperty -Obj $firstData -Name "width_errors_percent"
+if ($null -ne $errorData) {
+    $widthErrors = @($errorData.PSObject.Properties | ForEach-Object { "$($_.Name): $(Format-Ms $_.Value) %" })
+}
+if ([string]::IsNullOrWhiteSpace($InitDir)) {
+    foreach ($role in $StandardFonts.Keys) {
+        if ($fontsUsed -notcontains "$role=$($StandardFonts[$role])") {
+            Write-Warning "The standard font '$($StandardFonts[$role])' of the role '$role' was not used; the system lacks it."
+        }
+    }
+}
 
 $stepKeys = @(
     "check-options",
@@ -414,16 +467,20 @@ foreach ($k in $stepKeys) {
 $summaryObj = [ordered]@{
     generated_at       = (Get-Date -Format "yyyy-MM-dd HH:mm:ss zzz")
     label              = $SafeLabel
-    runs               = $Runs
+    runs               = $results.Count
+    failed_runs        = $failures
     warmup_runs        = $WarmupRuns
     cold_cache         = [bool]$ColdCache
-    emacs_exe          = $EmacsExe
+    emacs_exe          = Hide-UserProfile $EmacsExe
     emacs_version      = $firstData.emacs_version
     window_system      = $firstData.window_system
-    loaded_library     = $loadedLib
+    loaded_library     = Hide-UserProfile $loadedLib
+    code_kind          = (Get-OptionalProperty -Obj $firstData -Name "code_kind")
+    fonts              = $fontData
+    width_errors_percent = $errorData
     loaded_from_pkg    = $loadedFromPkg
     startup_delay      = (Get-OptionalProperty -Obj $firstData -Name "startup_delay")
-    cache_file         = (Get-OptionalProperty -Obj $firstData -Name "cache_file")
+    cache_file         = Hide-UserProfile (Get-OptionalProperty -Obj $firstData -Name "cache_file")
     monitor_count      = $firstData.monitor_count
     monitors           = $firstData.monitors
     timeline_ms        = [ordered]@{
@@ -435,7 +492,7 @@ $summaryObj = [ordered]@{
     steps_ms           = $stepStats
     slowest_step       = [ordered]@{ name = $maxStepName; median_ms = $(if ($maxStepMedian -ge 0) { $maxStepMedian } else { $null }) }
     reason_counts      = $reasonTotals
-    diag_file          = $(if (Test-Path $diagPath) { $diagPath } else { $null })
+    diag_file          = $(if (Test-Path $diagPath) { Hide-UserProfile $diagPath } else { $null })
 }
 
 $summaryJsonPath = Join-Path $OutputDir "summary.json"
@@ -446,15 +503,17 @@ $md = New-Object System.Text.StringBuilder
 [void]$md.AppendLine("# font-size-beauty Apply Timing Report ($SafeLabel)")
 [void]$md.AppendLine("")
 [void]$md.AppendLine("- Generated: $($summaryObj.generated_at)")
-[void]$md.AppendLine("- Emacs: $($firstData.emacs_version) (``$($firstData.window_system)``, ``$EmacsExe``)")
-[void]$md.AppendLine("- Loaded library: ``$loadedLib`` (from PackageDir: $loadedFromPkg)")
+[void]$md.AppendLine("- Emacs: $($firstData.emacs_version) (``$($firstData.window_system)``, ``$($summaryObj.emacs_exe)``)")
+[void]$md.AppendLine("- Loaded library: ``$($summaryObj.loaded_library)`` ($($summaryObj.code_kind), from PackageDir: $loadedFromPkg)")
+[void]$md.AppendLine("- Fonts: $($fontsUsed -join ', ')")
+[void]$md.AppendLine("- Width off two cells: $($widthErrors -join ', ')")
 [void]$md.AppendLine("- Startup delay: ``$($summaryObj.startup_delay)``, Cache file: ``$($summaryObj.cache_file)``")
 [void]$md.AppendLine("- Monitors: $($firstData.monitor_count)")
-[void]$md.AppendLine("- Runs: $Runs (Warmup: $WarmupRuns, ColdCache: $([bool]$ColdCache))")
-[void]$md.AppendLine("- Diagnostics (run 1): ``$diagPath``")
+[void]$md.AppendLine("- Runs: $($results.Count) of $Runs (Warmup: $WarmupRuns, ColdCache: $([bool]$ColdCache))")
+[void]$md.AppendLine("- Diagnostics (run 1): ``$($summaryObj.diag_file)``")
 [void]$md.AppendLine("")
 if (-not $loadedFromPkg) {
-    [void]$md.AppendLine("> WARNING: Loaded library is outside ``-PackageDir`` (``$PackageDir``). Verify your init.el load path.")
+    [void]$md.AppendLine("> WARNING: Loaded library is outside ``-PackageDir`` (``$(Hide-UserProfile $PackageDir)``). Verify your init.el load path.")
     [void]$md.AppendLine("")
 }
 
@@ -482,12 +541,12 @@ if ($maxStepName -ne "") {
     [void]$md.AppendLine("")
 }
 
-[void]$md.AppendLine("## Trigger Counts Across $Runs Runs")
+[void]$md.AppendLine("## Trigger Counts Across $($results.Count) Runs")
 [void]$md.AppendLine("")
 [void]$md.AppendLine("| Reason | Total Count | Avg / Run |")
 [void]$md.AppendLine("|--------|------------:|----------:|")
 foreach ($entry in $reasonTotals.GetEnumerator()) {
-    $avg = [math]::Round(([double]$entry.Value / $Runs), 2)
+    $avg = [math]::Round(([double]$entry.Value / $results.Count), 2)
     [void]$md.AppendLine("| ``$($entry.Key)`` | $($entry.Value) | $(Format-Ms $avg) |")
 }
 [void]$md.AppendLine("")
@@ -505,11 +564,20 @@ foreach ($r in $results) {
     [void]$md.AppendLine("| $($r.run_name) | $($r.data.monitor_count) | $($r.data.timeline.startup_runs) | $(Format-Ms $r.data.timeline.schedule_to_first_start_ms) | $(Format-Ms $(if ($null -ne $t0) { $t0.total_ms } else { $null })) | ``$reasonsStr`` | $errStr |")
 }
 
+if ($failures.Count -gt 0) {
+    [void]$md.AppendLine("")
+    [void]$md.AppendLine("## Failed Runs")
+    [void]$md.AppendLine("")
+    foreach ($failure in $failures) {
+        [void]$md.AppendLine("- $(Hide-UserProfile ($failure -replace '\s+', ' '))")
+    }
+}
+
 $reportPath = Join-Path $OutputDir "report.md"
 [System.IO.File]::WriteAllText($reportPath, $md.ToString(), $utf8NoBom)
 
 Write-Host ""
-Write-Host "=== Summary ($SafeLabel, $Runs runs, monitors=$($firstData.monitor_count)) ==="
+Write-Host "=== Summary ($SafeLabel, $($results.Count) of $Runs runs, monitors=$($firstData.monitor_count)) ==="
 Write-Host ("First apply total (median): {0} ms  (min={1}, max={2})" -f (Format-Ms $totalStats.median), (Format-Ms $totalStats.min), (Format-Ms $totalStats.max))
 Write-Host ("Idle wait (median)        : {0} ms" -f (Format-Ms $schedToStartStats.median))
 Write-Host ("Slowest stage (median)    : {0} ({1} ms)" -f $maxStepName, (Format-Ms $maxStepMedian))
@@ -519,3 +587,4 @@ if (-not $loadedFromPkg) {
 Write-Host "Report : $reportPath"
 Write-Host "Summary: $summaryJsonPath"
 Write-Host "Diag   : $diagPath"
+if ($failures.Count -gt 0) { exit 1 }

@@ -2,10 +2,10 @@
 
 ;;; Commentary:
 
-;; Used by run-gui-tests.sh.  Write one line per test to the file named
-;; by the environment variable FONT_SIZE_BEAUTY_RESULT, then exit.  The
-;; optional variable FONT_SIZE_BEAUTY_TESTS is a regexp that selects
-;; the tests.
+;; Used by run-gui-tests.sh and run-gui-tests.ps1.  Write one line per
+;; test to the file named by the environment variable
+;; FONT_SIZE_BEAUTY_RESULT, then exit.  The optional variable
+;; FONT_SIZE_BEAUTY_TESTS is a regexp that selects the tests.
 
 ;;; Code:
 

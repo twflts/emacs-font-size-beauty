@@ -285,11 +285,26 @@ OS ごとにフォントを変える場合は `init.el` 内で `cond` を使っ�
 # 画面が不要なテスト
 emacs -Q --batch -L . -l test/font-size-beauty-tests.el -f ert-run-tests-batch-and-exit
 
-# 画面が必要なテスト（Xvfb を使う）
+# 画面が必要なテスト（Linux。Xvfb を使う）
 bash scripts/run-gui-tests.sh
 ```
 
-画面が必要なテストは、Liberation Mono・IPAGothic・Noto Color Emoji のどれかがない環境では、全てスキップする。一部のテストは、WenQuanYi Zen Hei Mono・DejaVu Sans Mono・FreeMono も使う。`run-gui-tests.sh` は、スキップの件数を警告として表示し、成功したテストが 1 件もなければ失敗とする。
+Windows では、画面が必要なテストを PowerShell で実行する。Emacs のウィンドウが開くため、終わるまで操作しない。
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\run-gui-tests.ps1
+```
+
+画面が必要なテストは、次のフォントを使う。
+
+| 用途             | Linux                                              | Windows                                |
+|------------------|----------------------------------------------------|----------------------------------------|
+| 必須             | Liberation Mono・IPAGothic・Noto Color Emoji       | Courier New・MS Gothic・Segoe UI Emoji |
+| 一部のテストだけ | WenQuanYi Zen Hei Mono・FreeMono・Noto Sans CJK JP | NSimSun・Malgun Gothic・Consolas       |
+
+- 必須のフォントがない環境では、全てスキップする。そのほかのフォントがない場合は、使うテストだけをスキップする
+- Windows のフォントは、Windows 10・11 に標準で含まれる。追加の導入は不要である
+- どちらのスクリプトも、スキップの件数を警告として表示し、成功したテストが 1 件もなければ失敗とする
 
 
 ## 詳細ドキュメント

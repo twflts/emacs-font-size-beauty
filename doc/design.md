@@ -78,7 +78,7 @@ font-size-beauty は、描画されるフォントの実際の幅を測って文
 
 ### 適用時間の計測と公開インタフェース
 
-Windows での計測には `scripts/measure-windows.ps1` を使う。隔離した設定で Emacs を繰り返し起動し、各回の適用時間を `scripts/measure-apply-timings.el` で記録する。
+Windows での計測には `scripts/measure-windows.ps1` を使う。隔離した設定で Emacs を繰り返し起動し、各回の適用時間を `scripts/measure-apply-timings.el` で記録する。設定は、Windows 10・11 に標準で含まれるフォント（Consolas・MS Gothic・Malgun Gothic・Segoe UI Emoji）を使う固定のものとする。環境の間で結果を比べるためである。自分の設定を計測する場合は、`-InitDir` で指定する。
 
 `init.el` 読込中の有効化は `window-setup-hook` 経由のアイドルタイマーへ遅延するため、`emacs-init-time` などの起動時間計測に適用時間は含まれない。利用者と外部ツール（起動計測スクリプト等）が適用時間と起動後の遅延を把握できるよう、次の記録と公開関数を備える。
 
